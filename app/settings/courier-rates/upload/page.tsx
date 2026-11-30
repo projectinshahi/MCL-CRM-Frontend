@@ -122,7 +122,7 @@ export default function UploadRatesPage() {
           onBack={() => setStep(1)}
           onNext={() => {
             const sheet = wb.sheets.find((s) => s.index === layout.sheet)?.name ?? "";
-            setDetails((d) => d ?? { courierId, accountId, name: `${courier?.name ?? ""} ${sheet}`.trim(), scope: "international", service: "", contents: "any", origin: "", currency: "INR", effectiveFrom: todayIST(), effectiveTo: null, active: true, fuelPercent: null, gstPercent: null, gstIncluded: false, charges: [] });
+            setDetails((d) => d ?? { courierId, accountId, name: `${courier?.name ?? ""} ${sheet}`.trim(), scope: "international", service: "", contents: "any", origin: "", currency: "INR", effectiveFrom: todayIST(), effectiveTo: null, active: true, rateType: "b2b" });
             setStep(3);
           }}
         />
@@ -634,7 +634,7 @@ function SaveStep({ wb, layout, zones, details, setDetails, accounts, onBack, on
     <section className={card}>
       <div className="flex flex-col gap-0.5">
         <h2 className={h2}>Rate card details</h2>
-        <p className="text-[14px] text-nav">From {wb.fileName}, sheet “{wb.sheets.find((s) => s.index === layout.sheet)?.name}”, rows {layout.firstRow}–{layout.lastRow}. Fuel surcharge, GST and other charges are added to its prices by the calculator.</p>
+        <p className="text-[14px] text-nav">From {wb.fileName}, sheet “{wb.sheets.find((s) => s.index === layout.sheet)?.name}”, rows {layout.firstRow}–{layout.lastRow}. The calculator adds the courier&apos;s ESS, FSC and GST for the card&apos;s rate type to these prices.</p>
       </div>
       <CardDetailsForm value={details} onChange={setDetails} accounts={accounts} errors={errors} />
       {errors.table && <p role="alert" className="text-[14px] text-danger">{errors.table}</p>}

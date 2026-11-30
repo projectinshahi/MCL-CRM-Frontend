@@ -1,10 +1,10 @@
 "use client";
 
 import { DateField, Field, IconButton, SelectField, TextInput } from "@/components/ui";
-import { CONTENTS, SCOPES, type CardDetails, type Charge } from "@/lib/rates";
+import { CONTENTS, RATE_TYPES, SCOPES, type CardDetails } from "@/lib/rates";
 import { checkbox } from "./RatesFrame";
 
-/** A rate card's details: who it's for, when it applies, and the charges on top of its prices. */
+/** A rate card's details: its rate type, who it's for and when it applies. ESS, FSC and GST are the courier's. */
 export function CardDetailsForm({ value, onChange, accounts, errors, couriers }: {
   value: CardDetails;
   onChange: (v: CardDetails) => void;
@@ -13,12 +13,16 @@ export function CardDetailsForm({ value, onChange, accounts, errors, couriers }:
   couriers?: { id: string; name: string }[]; // given: the card's courier can be changed here (its account is then reset)
 }) {
   const set = <K extends keyof CardDetails>(k: K) => (v: CardDetails[K]) => onChange({ ...value, [k]: v });
-  const setCharge = (i: number, c: Partial<Charge>) => set("charges")(value.charges.map((x, j) => (j === i ? { ...x, ...c } : x)));
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Rate card name" error={errors.name} required>
           <TextInput value={value.name} onChange={(e) => set("name")(e.target.value)} aria-invalid={!!errors.name || undefined} placeholder="e.g. FedEx IP Package – Cochin" />
+        </Field>
+        <Field label="Rate type" error={errors.rateType} required>
+          <div>
+            <SelectField value={value.rateType} options={RATE_TYPES} onChange={(v) => set("rateType")(v as CardDetails["rateType"])} />
+          </div>
         </Field>
         {couriers && (
           <Field label="Courier" error={errors.courierId} required>
@@ -64,44 +68,14 @@ export function CardDetailsForm({ value, onChange, accounts, errors, couriers }:
         <Field label="Currency" error={errors.currency}>
           <TextInput value={value.currency} onChange={(e) => set("currency")(e.target.value.toUpperCase())} maxLength={3} />
         </Field>
-        <Field label="Fuel surcharge %" error={errors.fuelPercent}>
-          <TextInput value={value.fuelPercent ?? ""} onChange={(e) => set("fuelPercent")(e.target.value || null)} inputMode="decimal" placeholder="Not on this card" />
-        </Field>
-        <Field label="GST %" error={errors.gstPercent}>
-          <TextInput value={value.gstPercent ?? ""} onChange={(e) => set("gstPercent")(e.target.value || null)} inputMode="decimal" placeholder={value.gstIncluded ? "Included in the prices" : "e.g. 18"} disabled={value.gstIncluded} />
-        </Field>
-        <div className="flex flex-col justify-end gap-2 pb-2">
-          <label className="flex cursor-pointer items-center gap-2.5 text-[14px] text-black">
-            <input suppressHydrationWarning type="checkbox" checked={value.gstIncluded} onChange={(e) => onChange({ ...value, gstIncluded: e.target.checked, gstPercent: e.target.checked ? null : value.gstPercent })} className={checkbox} />
-            The prices include GST
-          </label>
+        <div className="flex flex-col justify-end pb-2">
           <label className="flex cursor-pointer items-center gap-2.5 text-[14px] text-black">
             <input suppressHydrationWarning type="checkbox" checked={value.active} onChange={(e) => set("active")(e.target.checked)} className={checkbox} />
             Active (used by the calculator)
           </label>
         </div>
       </div>
-
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1 text-[14px] font-medium text-black">Other charges</legend>
-        {value.charges.length === 0 && <p className="text-[13px] text-nav">None. Add the card&apos;s other charges (e.g. a docket charge, or a % on the freight).</p>}
-        {value.charges.map((c, i) => (
-          <div key={i} className="flex flex-wrap items-center gap-2">
-            <TextInput value={c.label} onChange={(e) => setCharge(i, { label: e.target.value })} placeholder="Charge name" aria-label="Charge name" className="w-full! sm:w-[260px]!" />
-            <div className="w-[170px]">
-              <SelectField value={c.type} options={[{ value: "fixed", label: "Fixed amount" }, { value: "percent", label: "% of freight" }]} onChange={(v) => setCharge(i, { type: v as Charge["type"] })} />
-            </div>
-            <TextInput value={c.value} onChange={(e) => setCharge(i, { value: e.target.value })} inputMode="decimal" placeholder={c.type === "fixed" ? "Amount" : "%"} aria-label="Charge value" className="w-[120px]!" />
-            <IconButton icon="delete" label={`Remove ${c.label || "charge"}`} onClick={() => set("charges")(value.charges.filter((_, j) => j !== i))} />
-          </div>
-        ))}
-        {Object.entries(errors).filter(([k]) => k.startsWith("charges")).map(([k, m]) => (
-          <p key={k} className="text-[13px] text-danger">{m}</p>
-        ))}
-        <button suppressHydrationWarning type="button" onClick={() => set("charges")([...value.charges, { label: "", type: "fixed", value: "" }])} className="cursor-pointer self-start text-[14px] font-semibold text-link">
-          + Add a charge
-        </button>
-      </fieldset>
+      <p className="text-[13px] text-nav">The calculator adds the courier&apos;s ESS, FSC and GST for this rate type to these prices (Couriers &amp; Accounts → Edit courier).</p>
     </div>
   );
 }

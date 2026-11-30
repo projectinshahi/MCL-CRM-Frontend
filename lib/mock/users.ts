@@ -35,6 +35,6 @@ const MEMBERS: Member[] = [
 ];
 
 // Cards show "8" permissions; the chip row scrolls past the visible four.
-const ALL = [...PERMISSION_OPTIONS, "Notifications", "DTDC Calculator", "Settings"];
+const ALL = [...PERMISSION_OPTIONS, "Notifications", "Rate Calculator", "Settings"];
 
 export const ROLES: Role[] = ["Admin", "Sales", "Lore"].map((name, i) => ({ id: i + 1, name, users: 6, permissions: ALL, members: MEMBERS, extra: 2 }));

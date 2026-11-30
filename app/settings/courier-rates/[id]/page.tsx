@@ -9,9 +9,9 @@ import { card, h2, primary, RatesFrame, secondary } from "@/components/rates/Rat
 import { DetailSkeleton } from "@/components/skeletons";
 import { EmptyState, LoadFailed, Pagination, SearchBox, Spinner } from "@/components/ui";
 import { api, dateTime, fieldErrors, paging, useApi, useDebounced, type List } from "@/lib/api";
-import { slabText, type CardDetails, type Courier, type RateCardDetail } from "@/lib/rates";
+import { slabText, type CardDetails, type Courier, type RateCard, type RateCardDetail } from "@/lib/rates";
 
-// One rate card: its details and charges (editable), every price as uploaded (with the cell it came from), and its
+// One rate card: its details (editable), every price as uploaded (with the cell it came from), and its
 // destination list. Prices aren't edited here: a new rate list is uploaded as a new card.
 export default function RateCardPage() {
   const { id } = useParams<{ id: string }>();
@@ -34,9 +34,11 @@ export default function RateCardPage() {
     setErrors({});
     try {
       const body = form;
-      await api(`/rate-cards/${id}`, { method: "PATCH", body: { courierId: body.courierId, accountId: body.accountId, name: body.name, scope: body.scope, service: body.service, contents: body.contents, origin: body.origin, currency: body.currency, effectiveFrom: body.effectiveFrom, effectiveTo: body.effectiveTo, active: body.active, fuelPercent: body.fuelPercent, gstPercent: body.gstPercent, gstIncluded: body.gstIncluded, charges: body.charges } });
-      toast.success("Rate card saved", form.name);
-      setForm(null);
+      const saved = await api<RateCard>(`/rate-cards/${id}`, { method: "PATCH", body: { courierId: body.courierId, accountId: body.accountId, name: body.name, rateType: body.rateType, scope: body.scope, service: body.service, contents: body.contents, origin: body.origin, currency: body.currency, effectiveFrom: body.effectiveFrom, effectiveTo: body.effectiveTo, active: body.active } });
+      toast.success("Rate card saved", saved.name);
+      // The form shows the card as saved (not the copy loaded before saving, which the reload replaces later)
+      const { courier, account, ...rest } = saved;
+      setForm({ ...rest, courierId: courier.id, accountId: account?.id ?? null });
       c.reload();
     } catch (err) {
       setErrors(fieldErrors(err));

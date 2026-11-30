@@ -8,10 +8,10 @@ import { card, h2, primary, RatesFrame } from "@/components/rates/RatesFrame";
 import { SkeletonRows } from "@/components/skeletons";
 import { Badge, col, EmptyState, IconButton, LoadFailed } from "@/components/ui";
 import { day, useApi } from "@/lib/api";
-import { CONTENTS, label, SCOPES, type RateCard } from "@/lib/rates";
+import { CONTENTS, label, RATE_TYPES, SCOPES, type RateCard } from "@/lib/rates";
 
 // Settings → Courier Rate Management: every rate card, with the Upload Courier Rate Excel button; each card can be
-// opened, edited (details, courier, account, dates, charges) or deleted.
+// opened, edited (rate type, details, courier, account, dates) or deleted.
 const COLS = [["Courier / account", 160], ["Rate card", 220], ["Rates for", 170], ["Origin", 100], ["In force", 170], ["Prices", 90], ["Status", 100], ["Actions", 96]] as const;
 
 export default function RateCardsPage() {
@@ -47,7 +47,7 @@ export default function RateCardsPage() {
       <section className={card}>
         <div className="flex flex-col gap-0.5">
           <h2 className={h2}>Rate cards</h2>
-          <p className="text-[14px] text-nav">The DTDC Calculator prices shipments from the cards in force. Edit a card for its name, courier, account, dates and charges; a new rate list is uploaded as a new card.</p>
+          <p className="text-[14px] text-nav">The Rate Calculator prices shipments from the cards in force, by rate type, adding each courier&apos;s ESS, FSC and GST (set under Couriers &amp; Accounts). Edit a card for its rate type, name, courier, account and dates; a new rate list is uploaded as a new card.</p>
         </div>
         <div className="table-scroll">
           <div className="flex min-w-[1106px] flex-col">
@@ -74,7 +74,7 @@ export default function RateCardsPage() {
                     {c.import && <span className="block text-[12px] font-normal text-nav break-all">{c.import.fileName}</span>}
                   </p>
                   <p className="shrink-0 pr-3 text-[13px]" style={col(170)}>
-                    {label(SCOPES, c.scope)}
+                    <span className="font-semibold">{label(RATE_TYPES, c.rateType)}</span> · {label(SCOPES, c.scope)}
                     {c.service && ` · ${c.service}`}
                     <span className="block text-nav">{label(CONTENTS, c.contents)}</span>
                   </p>

@@ -20,7 +20,7 @@ export const MODULES: Module[] = [
       { label: "Leads", icon: "chart", href: "/leads", perm: "leads" },
       { label: "Customers", icon: "profile-2user", href: "/customers", perm: "customers" },
       { label: "Follow-Ups", icon: "followups-nav", href: "/follow-ups", perm: "follow_ups" },
-      { label: "DTDC Calculator", icon: "calculator", href: "/calculator", perm: "calculator" },
+      { label: "Rate Calculator", icon: "calculator", href: "/calculator", perm: "calculator" },
       { label: "Users", icon: "profile-tick", href: "/users", perm: "users" },
       { label: "Settings", icon: "settings-nav", href: "/settings", perm: "settings" },
     ],

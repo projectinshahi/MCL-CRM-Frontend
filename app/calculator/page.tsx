@@ -8,14 +8,15 @@ import { Icon } from "@/components/Icon";
 import { SkeletonLines } from "@/components/skeletons";
 import { IconButton, LoadFailed, PageHeader, SelectField, Spinner } from "@/components/ui";
 import { api, day, useApi, useDebounced } from "@/lib/api";
-import { money, type CalcOptions, type Quote, type QuoteResult } from "@/lib/rates";
+import { label as labelOf, money, RATE_TYPES, type CalcOptions, type Quote, type QuoteResult, type RateType } from "@/lib/rates";
 
-// The DTDC Calculator: prices a shipment from the rate cards administrators upload in Settings → Courier Rate
-// Management. Nothing here is a price of its own: with no matching card, it says so.
+// The Rate Calculator: prices a shipment from the rate cards administrators upload in Settings → Courier Rate
+// Management, for the rate type chosen (B2B, DC or Co-Courier), with each courier's ESS, FSC and GST for it. It shows
+// only the price (base + ESS + FSC), GST and total. Nothing here is a price of its own: with no matching card, it says so.
 
 type Doc = "DOX" | "NDOX";
 const DOCS: Doc[] = ["DOX", "NDOX"];
-type Recent = { at: string; doc: Doc; destination: string; weight: string; result: string };
+type Recent = { at: string; rateType: RateType; doc: Doc; destination: string; weight: string; result: string };
 
 const label = "text-[13px] font-medium text-black opacity-70";
 const input =
@@ -36,6 +37,7 @@ export default function CalculatorPage() {
   const options = useApi<CalcOptions>("/calculator/options");
   const canManage = !!useMe()?.permissions.includes("settings");
   const toast = useToast();
+  const [rateType, setRateType] = useState<RateType>("b2b");
   const [courierId, setCourierId] = useState("");
   const [accountId, setAccountId] = useState("");
   const [origin, setOrigin] = useState("");
@@ -48,16 +50,17 @@ export default function CalculatorPage() {
   const [picked, setPicked] = useState(0);
   const [error, setError] = useState<string>();
   const [recent, setRecent] = useState<Recent[]>([]);
-  // The destinations the chosen courier, account and DOX/NDOX have rates for: picked from a list, searchable
+  // The destinations the chosen rate type, courier, account and DOX/NDOX have rates for: picked from a list, searchable
   const [destSearch, setDestSearch] = useState("");
   const destQ = useDebounced(destSearch.trim(), 250);
-  const destinations = useApi<{ items: string[]; more: boolean }>("/calculator/destinations", { q: destQ, courierId: courierId || undefined, accountId: accountId || undefined, contents: doc === "DOX" ? "document" : "non_document" }, 0, { keep: true });
+  const destinations = useApi<{ items: string[]; more: boolean }>("/calculator/destinations", { q: destQ, rateType, courierId: courierId || undefined, accountId: accountId || undefined, contents: doc === "DOX" ? "document" : "non_document" }, 0, { keep: true });
   // Narrowed as it is typed (the server's answer, for destinations beyond the list, follows)
   const typed = destSearch.trim().toLowerCase();
   const destItems = (destinations.data?.items ?? []).filter((n) => n.toLowerCase().includes(typed));
-  // This courier, account and DOX/NDOX have no rates in force at all: said at once, not only after Calculate
+  // This rate type, courier, account and DOX/NDOX have no rates in force at all: said at once, not only after Calculate
   const noRates = !!destinations.data && !destinations.loading && !destQ && destinations.data.items.length === 0;
   const courier = options.data?.couriers.find((c) => c.id === courierId);
+  const typeName = labelOf(RATE_TYPES, rateType);
 
   const calculate = async () => {
     if (busy) return;
@@ -68,12 +71,12 @@ export default function CalculatorPage() {
     try {
       const r = await api<QuoteResult>("/calculator/quote", {
         method: "POST",
-        body: { courierId: courierId || null, accountId: accountId || null, origin, destination: destination.trim(), contents: doc === "DOX" ? "document" : "non_document", weightKg: weight.trim(), dimensions: dims && dims.lengthCm && dims.widthCm && dims.heightCm ? dims : null },
+        body: { rateType, courierId: courierId || null, accountId: accountId || null, origin, destination: destination.trim(), contents: doc === "DOX" ? "document" : "non_document", weightKg: weight.trim(), dimensions: dims && dims.lengthCm && dims.widthCm && dims.heightCm ? dims : null },
       });
       setResult(r);
       setPicked(0);
       const best = r.quotes[0];
-      setRecent((list) => [{ at: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }), doc, destination: destination.trim(), weight, result: best ? `${best.courier.name}: ${money(best.total, best.card.currency)}` : "No rate configured" }, ...list].slice(0, 10));
+      setRecent((list) => [{ at: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }), rateType, doc, destination: destination.trim(), weight, result: best ? `${best.courier.name}: ${money(best.total, best.card.currency)}` : "No rate configured" }, ...list].slice(0, 10));
     } catch (err) {
       toast.apiError(err, "Couldn't calculate the rate");
     } finally {
@@ -82,7 +85,6 @@ export default function CalculatorPage() {
   };
 
   const quote: Quote | undefined = result?.quotes[picked];
-  const extraLines = [...new Set(result?.quotes.flatMap((x) => x.lines.map((l) => l.label)) ?? [])];
 
   return (
     <div className="flex flex-col gap-4 p-4 sm:p-6">
@@ -101,10 +103,24 @@ export default function CalculatorPage() {
             )}
           </p>
         )}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="flex flex-col gap-2">
+            <span className={label}>Rate type</span>
+            <SelectField
+              value={rateType}
+              options={RATE_TYPES}
+              onChange={(v) => {
+                setRateType(v as RateType);
+                if (courier && !courier.rateTypes.includes(v as RateType)) {
+                  setCourierId("");
+                  setAccountId("");
+                }
+              }}
+            />
+          </label>
           <label className="flex flex-col gap-2">
             <span className={label}>Courier</span>
-            <SelectField value={courierId} options={[{ value: "", label: "All couriers (compare)" }, ...(options.data?.couriers.map((c) => ({ value: c.id, label: c.name })) ?? [])]} onChange={(v) => (setCourierId(v), setAccountId(""))} />
+            <SelectField value={courierId} options={[{ value: "", label: "All couriers (compare)" }, ...(options.data?.couriers.filter((c) => c.rateTypes.includes(rateType)).map((c) => ({ value: c.id, label: c.name })) ?? [])]} onChange={(v) => (setCourierId(v), setAccountId(""))} />
           </label>
           <label className="flex flex-col gap-2">
             <span className={label}>Account</span>
@@ -161,7 +177,7 @@ export default function CalculatorPage() {
         </div>
         {noRates && (
           <p role="status" className="rounded-[12px] border border-warn/40 bg-warn/10 px-3.5 py-2.5 text-[14px] text-black">
-            No rate configured for {courier ? courier.name : "any courier"}
+            No {typeName} rate configured for {courier ? courier.name : "any courier"}
             {accountId ? `, account ${courier?.accounts.find((a) => a.id === accountId)?.name ?? ""}` : " (general rates)"} and {doc === "DOX" ? "documents" : "parcels"}. Choose another courier or account
             {canManage ? (
               <>
@@ -189,7 +205,7 @@ export default function CalculatorPage() {
               ))}
             </ul>
           ) : (
-            <p className="text-[14px] text-black">No rate card in force fits this courier, account{origin ? ", origin" : ""} and {doc === "DOX" ? "document" : "parcel"} shipment.</p>
+            <p className="text-[14px] text-black">No {typeName} rate card in force fits this courier, account{origin ? ", origin" : ""} and {doc === "DOX" ? "document" : "parcel"} shipment.</p>
           )}
         </section>
       )}
@@ -222,21 +238,16 @@ export default function CalculatorPage() {
                     <td className="py-2.5 pr-6">Chargeable weight</td>
                     {result.quotes.map((x) => <td key={x.card.id} className="py-2.5 pr-6">{Number(x.weight.chargeableKg)} kg</td>)}
                   </tr>
-                  {extraLines.map((l) => (
-                    <tr key={l} className="border-b border-stroke2">
-                      <td className="py-2.5 pr-6">{l}</td>
-                      {result.quotes.map((x) => {
-                        const line = x.lines.find((y) => y.label === l);
-                        return (
-                          <td key={x.card.id} className="py-2.5 pr-6">
-                            {line ? (line.rate === "included in the rates" ? "Included" : `${money(line.amount, x.card.currency)}${line.rate ? ` (${line.rate})` : ""}`) : "–"}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
+                  <tr className="border-b border-stroke2">
+                    <td className="py-2.5 pr-6">Price</td>
+                    {result.quotes.map((x) => <td key={x.card.id} className="py-2.5 pr-6">{money(x.price, x.card.currency)}</td>)}
+                  </tr>
+                  <tr className="border-b border-stroke2">
+                    <td className="py-2.5 pr-6">GST</td>
+                    {result.quotes.map((x) => <td key={x.card.id} className="py-2.5 pr-6">{money(x.gst, x.card.currency)} ({Number(x.gstPercent)}%)</td>)}
+                  </tr>
                   <tr className="font-semibold uppercase">
-                    <td className="py-3 pr-6">Total</td>
+                    <td className="py-3 pr-6">Total Amount</td>
                     {result.quotes.map((x) => <td key={x.card.id} className="py-3 pr-6">{money(x.total, x.card.currency)}</td>)}
                   </tr>
                 </tbody>
@@ -260,18 +271,15 @@ export default function CalculatorPage() {
                 <Row k="Zone">
                   {quote.zone} <span className="text-[13px] text-nav">({quote.zoneFound})</span>
                 </Row>
-                <Row k="Rate used">
-                  {quote.freight.basis} <span className="text-[13px] text-nav">({quote.freight.cell})</span>
-                </Row>
-                {quote.lines.map((l) => (
-                  <Row key={l.label} k={`${l.label}${l.rate ? ` (${l.rate})` : ""}`}>{l.rate === "included in the rates" ? "Included in the rates" : money(l.amount, quote.card.currency)}</Row>
-                ))}
-                <Row k="Total" strong>{money(quote.total, quote.card.currency)}</Row>
+                <Row k="Price">{money(quote.price, quote.card.currency)}</Row>
+                <Row k={`GST (${Number(quote.gstPercent)}%)`}>{money(quote.gst, quote.card.currency)}</Row>
+                <Row k="Total Amount" strong>{money(quote.total, quote.card.currency)}</Row>
               </div>
             </section>
             <section className={`${section} flex-1`}>
               <h2 className={h2}>Reference Information</h2>
               <div className="flex flex-col rounded-[14px] bg-[rgb(71_215_251/0.16)] px-4">
+                <Row k="Rate type">{labelOf(RATE_TYPES, quote.rateType)}</Row>
                 <Row k="Rate card">{quote.card.name}</Row>
                 <Row k="Courier / account">{quote.courier.name} · {quote.account?.name ?? "general rates"}</Row>
                 <Row k="In force">{day(quote.card.effectiveFrom)} – {quote.card.effectiveTo ? day(quote.card.effectiveTo) : "no expiry"}</Row>
@@ -295,7 +303,7 @@ export default function CalculatorPage() {
             {recent.map((r, i) => (
               <li key={i} className="flex flex-wrap items-center justify-between gap-2 py-2 text-[14px] text-black">
                 <span>
-                  <span className="text-nav">{r.at}</span> · {r.doc} · {r.destination} · {r.weight} kg · <b>{r.result}</b>
+                  <span className="text-nav">{r.at}</span> · {labelOf(RATE_TYPES, r.rateType)} · {r.doc} · {r.destination} · {r.weight} kg · <b>{r.result}</b>
                 </span>
                 <IconButton icon="delete" label="Remove from the list" onClick={() => setRecent((list) => list.filter((_, j) => j !== i))} />
               </li>
