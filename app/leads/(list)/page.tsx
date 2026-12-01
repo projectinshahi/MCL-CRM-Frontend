@@ -9,7 +9,8 @@ import { EditLeadModal, leadRemoval, type Lead } from "@/components/leads/LeadMo
 import { LeadTools, useLeads } from "@/components/leads/LeadsView";
 import { cap, day, inr, paging, pastEnd, useApi, type List } from "@/lib/api";
 
-// Leads- Table (Figma 1:6132), at the app's 14px table text.
+// Leads- Table (Figma 1:6132), at the app's 14px table text. Rate (the rate quoted) has Value's old place; the
+// expected value stays on the lead's page, the pipeline and the dashboard.
 const cell = "shrink-0 text-[14px] font-medium break-words text-black";
 
 export default function LeadsTablePage() {
@@ -36,20 +37,23 @@ export default function LeadsTablePage() {
       {/* Columns fit beside the sidebar from 1366px (the Figma widths ran past it and cut off the dates and actions);
           narrower screens scroll sideways with the title kept in view. */}
       <div className="table-scroll">
-        <div className="flex min-w-[980px] flex-col">
+        <div className="flex min-w-[1280px] flex-col">
           <div className="flex items-center border-b border-stroke2 py-3 text-[13px] font-medium text-nav/80 *:shrink-0">
             <p className="sticky left-0 z-[1] min-w-[160px] flex-1 bg-primary pr-4 sm:min-w-[200px]">Title</p>
             <p className="w-[96px]">Source</p>
             <p className="w-[112px]">Stage</p>
             <p className="w-[80px]">Priority</p>
-            <p className="w-[100px]">Value</p>
+            <p className="w-[100px]">Rate</p>
+            <p className="w-[120px]">Destination</p>
+            <p className="w-[110px]">Service</p>
+            <p className="w-[64px]">Qty</p>
             <p className="w-[96px]">Payment</p>
             <p className="w-[120px]">Owner</p>
             <p className="w-[88px]">Created</p>
             <p className="w-[88px] text-center">Actions</p>
           </div>
 
-          {!leads.data && !leads.error && <SkeletonRows columns={["flex", 96, 112, 80, 100, 96, 120, 88, 88]} />}
+          {!leads.data && !leads.error && <SkeletonRows columns={["flex", 96, 112, 80, 100, 120, 110, 64, 96, 120, 88, 88]} />}
           {!leads.data && leads.error && <LoadFailed what="leads" onRetry={leads.reload} />}
           {leads.data?.items.length === 0 && leads.data.page === page && <EmptyState>{query.q || query.sourceId || query.priority ? "No leads match your search or filters." : "No leads yet. Use Add Lead to create the first one."}</EmptyState>}
           {leads.data?.items.map((r) => (
@@ -66,7 +70,10 @@ export default function LeadsTablePage() {
               <div className="w-[80px] shrink-0">
                 <Badge label={cap(r.priority)} width={64} />
               </div>
-              <p className={`${cell} w-[100px]`}>{inr(r.expectedValue)}</p>
+              <p className={`${cell} w-[100px] pr-2`}>{inr(r.rate)}</p>
+              <p className={`${cell} w-[120px] pr-2`}>{r.shipment.destinationCountry ?? "------"}</p>
+              <p className={`${cell} w-[110px] pr-2`}>{r.service?.name ?? "------"}</p>
+              <p className={`${cell} w-[64px]`}>{r.quantity ?? "------"}</p>
               <div className="w-[96px] shrink-0">
                 <Badge label={cap(r.paymentStatus)} width={80} />
               </div>

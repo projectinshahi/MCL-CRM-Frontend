@@ -6,6 +6,7 @@ import { useMe } from "@/components/Shell";
 import { Field, Modal, ModalActions, TextInput } from "@/components/ui";
 import { Area, BIG, ErrCtx, Input, opts, PhoneField, PickField, Row, useFormSubmit, useLookups, type Ref } from "@/components/leads/LeadModals";
 import { api } from "@/lib/api";
+import { RATE_TYPES } from "@/lib/rates";
 import { phoneError } from "@/lib/phone";
 
 // ---------- API shape ----------
@@ -20,7 +21,7 @@ export type Customer = {
   district: string | null;
   companyLocation: string | null;
   companyEmail: string | null;
-  type: string | null; // "direct" | "b2b" for converted customers; older values are shown as stored
+  type: string | null; // "b2b" | "dc" | "co_courier" (CUSTOMER_TYPES); older values are shown as stored
   source: Ref | null;
   assignee: Ref | null;
   status: "active" | "inactive";
@@ -30,10 +31,8 @@ export type Customer = {
   updatedAt: string;
 };
 
-export const CUSTOMER_TYPES = [
-  { value: "direct", label: "Direct" },
-  { value: "b2b", label: "B2B" },
-];
+// The customer types of leads and customers: the same three as the rate types (B2B, DC = direct customer, Co-Courier).
+export const CUSTOMER_TYPES = RATE_TYPES;
 export const typeLabel = (t: string | null) => CUSTOMER_TYPES.find((x) => x.value === t)?.label ?? t;
 export const STATUSES = [
   { value: "active", label: "Active" },

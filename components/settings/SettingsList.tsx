@@ -11,6 +11,7 @@ export const TABS = [
   { label: "Lead Sources", href: "/settings", cls: "px-4" },
   { label: "Lead Status", href: "/settings/lead-status", cls: "px-4" },
   { label: "Courier Rate Management", href: "/settings/courier-rates", cls: "px-4" },
+  { label: "Services", href: "/settings/services", cls: "px-4" },
 ];
 
 type Item = { id: string; name: string; active?: boolean };

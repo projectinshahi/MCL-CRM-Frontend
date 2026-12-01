@@ -8,7 +8,8 @@ import { useToast } from "@/components/feedback";
 import { useMe } from "@/components/Shell";
 import { DetailSkeleton, SkeletonLines } from "@/components/skeletons";
 import { StageBadge } from "@/components/ui";
-import { AssignModal, EditLeadModal, ReminderModal, type Lead } from "@/components/leads/LeadModals";
+import { AssignModal, dimensionsText, EditLeadModal, ReminderModal, type Lead } from "@/components/leads/LeadModals";
+import { typeLabel } from "@/components/customers/CustomerModals";
 import { AttachmentList } from "@/components/leads/Attachments";
 import { ConvertLeadModal } from "@/components/leads/ConvertLead";
 import { cap, dateTime, day, inr, useApi, type List } from "@/lib/api";
@@ -126,6 +127,10 @@ export default function LeadDetailPage() {
                   <Info label="Value">{inr(c.expectedValue)}</Info>
                   <Info label="District">{c.district}</Info>
                 </div>
+                <div className="grid gap-4 sm:grid-cols-3 sm:gap-x-4">
+                  <Info label="Customer Type">{typeLabel(c.customerType)}</Info>
+                  <Info label="Rate">{inr(c.rate)}</Info>
+                </div>
                 <div className="grid gap-4 border-b border-stroke2 pb-4 sm:grid-cols-3 sm:gap-x-4">
                   <Info label="Created Date">{day(c.createdAt)}</Info>
                   <Info label="Customer">
@@ -142,6 +147,17 @@ export default function LeadDetailPage() {
                 </div>
               </div>
               <Info label="Description">{c.description}</Info>
+            </section>
+
+            {/* Edited with the lead (Edit → Logistic - Specific Fields) */}
+            <section className={card}>
+              <h2 className={`${title} border-b border-stroke2 pb-4`}>Product &amp; Shipment</h2>
+              <div className="grid gap-4 sm:grid-cols-4 sm:gap-x-4">
+                <Info label="Destination">{c.shipment.destinationCountry}</Info>
+                <Info label="Service">{c.service?.name}</Info>
+                <Info label="Quantity">{c.quantity}</Info>
+                <Info label="Dimensions (L × W × H)">{dimensionsText(c.dimensions)}</Info>
+              </div>
             </section>
 
             <section className={card}>

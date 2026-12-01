@@ -1,7 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, type ReactNode } from "react";
 import { Icon, type IconName } from "@/components/Icon";
+import { useMe } from "@/components/Shell";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { Loading, Skeleton } from "@/components/skeletons";
 import { LoadFailed, StageDot } from "@/components/ui";
@@ -40,19 +43,28 @@ const compact = (n = 0) => (n >= 1e7 ? `₹${+(n / 1e7).toFixed(1)}Cr` : n >= 1e
 // Legend colours from the design (public/img/legend-1…5.svg), repeated for extra sources.
 const PALETTE = ["#8ca0fa", "#7c5cfc", "#10b981", "#f59e0b", "#6b7280"];
 
+// A figure, stage, bar or source with a report (the records behind it) opens it; the look is unchanged but for the hover.
+const CLICKABLE = "transition-colors hover:border-stroke hover:bg-[rgb(71_215_251/0.08)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+/** A link to `href` when there is one (a report the user may open), else a plain box: the same classes either way. */
+function MaybeLink({ href, className, children }: { href?: string; className: string; children: ReactNode }) {
+  return href ? <Link href={href} className={`${className} ${CLICKABLE}`}>{children}</Link> : <div className={className}>{children}</div>;
+}
+
 /** `value` null = still loading: a placeholder, never a "00" that looks like a real figure. */
-function StatCard({ label, value, caption, icon }: { label: string; value: string | null; caption: string; icon: IconName }) {
+function StatCard({ label, value, caption, icon, href }: { label: string; value: string | null; caption: string; icon: IconName; href?: string }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-[16px] border border-stroke2 bg-primary px-4 py-3.5">
+    <MaybeLink href={href} className="flex items-center justify-between gap-3 rounded-[16px] border border-stroke2 bg-primary px-4 py-3.5">
       <div className="flex min-w-0 flex-col gap-1 whitespace-nowrap">
         <p className="text-[13px] font-medium text-nav opacity-80">{label}</p>
         {value === null ? <Skeleton className="my-0.5 h-6 w-16" /> : <p className="text-[24px] leading-7 font-bold text-black">{value}</p>}
         <p className="text-[12px] text-nav opacity-70">{caption}</p>
       </div>
       <Icon name={icon} size={26} className="shrink-0 text-nav" />
-    </div>
+    </MaybeLink>
   );
 }
+
+type ReportFor = (id: string) => string | undefined; // a stage's or source's report ("none": no source), if the user may open it
 
 // One card per lead stage configured in Settings (the pipeline's columns, in their order): a stage added or renamed
 // there shows here as it is, and one with no leads in the period shows 00. Shaped like the cards above, with the
@@ -61,7 +73,7 @@ const STAGE_PLACEHOLDERS = 6; // the stages a new installation starts with
 // As many 140px+ columns as fit (seven across a 1366px screen), the cards sharing the row; more stages wrap.
 const GRID = "grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4";
 
-function StageCards({ rows, total }: { rows: Summary["byStatus"] | null; total: number }) {
+function StageCards({ rows, total, reportFor }: { rows: Summary["byStatus"] | null; total: number; reportFor: ReportFor }) {
   const card = "flex min-w-0 flex-col gap-1 rounded-[16px] border border-stroke2 bg-primary px-4 py-3.5";
   return (
     <section aria-labelledby="by-stage" className="flex flex-col gap-3">
@@ -81,7 +93,8 @@ function StageCards({ rows, total }: { rows: Summary["byStatus"] | null; total: 
       ) : (
         <ul className={GRID}>
           {rows.map(({ status, count: n }) => (
-            <li key={status.id} className={card}>
+            <li key={status.id} className="flex min-w-0">
+              <MaybeLink href={reportFor(status.id)} className={`${card} w-full`}>
               <p className="flex min-w-0 items-start gap-2 text-[13px] font-medium text-nav">
                 {/* On the first line of a name that wraps */}
                 <span className="flex h-lh items-center">
@@ -93,6 +106,7 @@ function StageCards({ rows, total }: { rows: Summary["byStatus"] | null; total: 
               </p>
               <p className="text-[24px] leading-7 font-bold text-black">{count(n)}</p>
               <p className="text-[12px] text-nav opacity-70">{total ? Math.round((n / total) * 1000) / 10 : 0}% of leads</p>
+              </MaybeLink>
             </li>
           ))}
         </ul>
@@ -111,7 +125,7 @@ function niceStep(max: number) {
 // Loading: six bar outlines in the chart's own rows, spaced like the bars.
 const TREND_PLACEHOLDER = [70, 45, 85, 30, 55, 20];
 
-function LeadsTrend({ rows }: { rows: Summary["byStatus"] | null }) {
+function LeadsTrend({ rows, reportFor }: { rows: Summary["byStatus"] | null; reportFor: ReportFor }) {
   const step = niceStep(Math.max(0, ...(rows ?? []).map((r) => r.count)));
   const scale = step * 5;
   const axisY = FIRST + BAR + 4 + ROW * Math.max(0, (rows ?? TREND_PLACEHOLDER).length - 1);
@@ -142,8 +156,11 @@ function LeadsTrend({ rows }: { rows: Summary["byStatus"] | null }) {
                 </p>
                 <div className="h-[0.5px] w-[3.32px] bg-black" />
               </div>
-              {/* Hover → overlay (Dissolve 300ms ease-out) above the bar's end, inside the chart (beyond it, it widened the page) */}
-              <div
+              {/* Hover → overlay (Dissolve 300ms ease-out) above the bar's end, inside the chart (beyond it, it widened the page).
+                  The bar opens its stage's report. */}
+              <Bar
+                href={reportFor(row.status.id)}
+                label={`${row.status.name}: ${row.count} leads`}
                 className="group absolute left-[108px] h-7 rounded-r-[10px] bg-linear-to-b from-[#6195f0] to-[#8cb6ff]"
                 style={{ top: FIRST + ROW * i, width: `calc((100% - ${AXIS}px) * ${row.count / scale})` }}
               >
@@ -153,7 +170,7 @@ function LeadsTrend({ rows }: { rows: Summary["byStatus"] | null }) {
                   <p className="text-center opacity-70">{row.status.name}</p>
                   <p className="w-[80px] text-right opacity-70">Leads - {row.count}</p>
                 </div>
-              </div>
+              </Bar>
             </div>
           ))}
           {[1, 2, 3, 4, 5].map((t) => (
@@ -169,8 +186,22 @@ function LeadsTrend({ rows }: { rows: Summary["byStatus"] | null }) {
   );
 }
 
+/** A bar of the trend chart: a link to its stage's report when there is one. */
+function Bar({ href, label, className, style, children }: { href?: string; label: string; className: string; style: React.CSSProperties; children: ReactNode }) {
+  return href ? (
+    <Link href={href} aria-label={label} className={`${className} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus`} style={style}>
+      {children}
+    </Link>
+  ) : (
+    <div className={className} style={style}>
+      {children}
+    </div>
+  );
+}
+
 // Donut: ring of radius 80 / width 40 in a 200px viewBox (drawn at 168px), like the Figma graphic, from the data.
-function LeadSources({ rows: data }: { rows: Summary["bySource"] | null }) {
+function LeadSources({ rows: data, reportFor }: { rows: Summary["bySource"] | null; reportFor: ReportFor }) {
+  const router = useRouter();
   const rows = data ?? [];
   const C = 2 * Math.PI * 80;
   const total = rows.reduce((n, r) => n + r.count, 0);
@@ -183,9 +214,24 @@ function LeadSources({ rows: data }: { rows: Summary["bySource"] | null }) {
         {/* Loading: the empty ring (shimmering) and legend rows stand in for the chart. */}
         <svg width={168} height={168} viewBox="0 0 200 200" role="img" aria-label={data ? "Lead sources chart" : "Loading the lead sources chart"} className={`-rotate-90 ${data ? "" : "motion-safe:animate-pulse"}`}>
           <circle cx={100} cy={100} r={80} fill="none" strokeWidth={40} className="stroke-[#e5e7eb] dark:stroke-[#243241]" />
-          {rows.map((r, i) => (
-            <circle key={r.source?.id ?? "none"} cx={100} cy={100} r={80} fill="none" stroke={PALETTE[i % PALETTE.length]} strokeWidth={40} strokeDasharray={`${lens[i]} ${C - lens[i]!}`} strokeDashoffset={-starts[i]!} />
-          ))}
+          {rows.map((r, i) => {
+            const href = reportFor(r.source?.id ?? "none"); // the legend below is the keyboard's way to the same report
+            return (
+              <circle
+                key={r.source?.id ?? "none"}
+                cx={100}
+                cy={100}
+                r={80}
+                fill="none"
+                stroke={PALETTE[i % PALETTE.length]}
+                strokeWidth={40}
+                strokeDasharray={`${lens[i]} ${C - lens[i]!}`}
+                strokeDashoffset={-starts[i]!}
+                onClick={href ? () => router.push(href) : undefined}
+                className={href ? "cursor-pointer" : undefined}
+              />
+            );
+          })}
         </svg>
         {!data && (
           <Loading className="flex w-full flex-col gap-3" label="Loading the lead sources…">
@@ -199,12 +245,14 @@ function LeadSources({ rows: data }: { rows: Summary["bySource"] | null }) {
         )}
         <ul className="flex w-full flex-col gap-3">
           {rows.map((s, i) => (
-            <li key={s.source?.id ?? "none"} className="flex items-center justify-between text-[13px] text-black">
-              <span className="flex items-center gap-2">
-                <span className="size-2.5 rounded-full" style={{ background: PALETTE[i % PALETTE.length] }} />
-                {s.source?.name ?? "No source"}
-              </span>
-              <span className="font-medium">{s.share}%</span>
+            <li key={s.source?.id ?? "none"}>
+              <MaybeLink href={reportFor(s.source?.id ?? "none")} className="-mx-1.5 flex items-center justify-between rounded-[8px] px-1.5 text-[13px] text-black">
+                <span className="flex items-center gap-2">
+                  <span className="size-2.5 rounded-full" style={{ background: PALETTE[i % PALETTE.length] }} />
+                  {s.source?.name ?? "No source"}
+                </span>
+                <span className="font-medium">{s.share}%</span>
+              </MaybeLink>
             </li>
           ))}
         </ul>
@@ -234,23 +282,32 @@ export default function DashboardPage() {
   // Until the first answer every figure is a placeholder (null); after a failed load, the "no value" mark.
   const fig = (f: (k: Summary["kpis"]) => string) => (k ? f(k) : summary.error ? "------" : null);
   const covered = period === null ? "All time" : data?.period && !refreshing ? daysLabel(data.period.from, data.period.to) : "Loading…";
-  const rows: { label: string; value: string | null; caption: string; icon: IconName }[][] = [
+  // The report behind each figure: its records with the same filters (the lead figures' days too), when the figures
+  // are shown and the user may open those records.
+  const perms = useMe()?.permissions ?? [];
+  const report = (type: string, perm: string, filters: Record<string, string> = {}) =>
+    data && perms.includes(perm) ? `/reports?${new URLSearchParams({ type, ...filters, ...(type === "leads" && data.period) })}` : undefined;
+  const leads = (filters?: Record<string, string>) => report("leads", "leads", filters);
+  const firstStage = data?.byStatus[0]?.status.id;
+  const stageReport: ReportFor = (statusId) => leads({ statusId });
+  const sourceReport: ReportFor = (sourceId) => leads({ sourceId });
+  const rows: { label: string; value: string | null; caption: string; icon: IconName; href?: string }[][] = [
     [
-      { label: "Total Leads", value: fig((k) => count(k.totalLeads)), caption: covered, icon: "chart" },
-      { label: "New Leads", value: fig((k) => count(k.newLeads)), caption: "Awaiting Contact", icon: "won" },
-      { label: "Active Leads", value: fig((k) => count(k.activeLeads)), caption: "In Kanban", icon: "active" },
-      { label: "Converted", value: fig((k) => count(k.convertedLeads)), caption: "Leads Won", icon: "converted" },
+      { label: "Total Leads", value: fig((k) => count(k.totalLeads)), caption: covered, icon: "chart", href: leads() },
+      { label: "New Leads", value: fig((k) => count(k.newLeads)), caption: "Awaiting Contact", icon: "won", href: firstStage && leads({ statusId: firstStage }) },
+      { label: "Active Leads", value: fig((k) => count(k.activeLeads)), caption: "In Kanban", icon: "active", href: leads({ stage: "active" }) },
+      { label: "Converted", value: fig((k) => count(k.convertedLeads)), caption: "Leads Won", icon: "converted", href: leads({ stage: "won" }) },
     ],
     [
-      { label: "Lost Leads", value: fig((k) => count(k.lostLeads)), caption: "Leads Lost", icon: "loss" },
-      { label: "Customer", value: fig((k) => count(k.activeCustomers)), caption: "Active Accounts", icon: "profile-2user" },
-      { label: "Pending Follow Ups", value: fig((k) => count(k.followUpsDueToday)), caption: "Due Today", icon: "calendar-pending" },
-      { label: "Overdue Follow Ups", value: fig((k) => count(k.followUpsOverdue)), caption: "Action Required", icon: "calendar-remove" },
+      { label: "Lost Leads", value: fig((k) => count(k.lostLeads)), caption: "Leads Lost", icon: "loss", href: leads({ stage: "lost" }) },
+      { label: "Customer", value: fig((k) => count(k.activeCustomers)), caption: "Active Accounts", icon: "profile-2user", href: report("customers", "customers", { status: "active" }) },
+      { label: "Pending Follow Ups", value: fig((k) => count(k.followUpsDueToday)), caption: "Due Today", icon: "calendar-pending", href: report("follow-ups", "follow_ups", { status: "due_today" }) },
+      { label: "Overdue Follow Ups", value: fig((k) => count(k.followUpsOverdue)), caption: "Action Required", icon: "calendar-remove", href: report("follow-ups", "follow_ups", { status: "overdue" }) },
     ],
     [
-      { label: "Total Lead Value", value: fig((k) => compact(k.openLeadValue)), caption: "Expected Kanban", icon: "dollar-circle" },
-      { label: "Converted Value", value: fig((k) => compact(k.convertedValue)), caption: "Revenue Secured", icon: "converted-value" },
-      { label: "Conversion Rate", value: fig((k) => `${k.conversionRate}%`), caption: "Leads - Customers", icon: "global" },
+      { label: "Total Lead Value", value: fig((k) => compact(k.openLeadValue)), caption: "Expected Kanban", icon: "dollar-circle", href: leads({ stage: "active" }) },
+      { label: "Converted Value", value: fig((k) => compact(k.convertedValue)), caption: "Revenue Secured", icon: "converted-value", href: leads({ stage: "won" }) },
+      { label: "Conversion Rate", value: fig((k) => `${k.conversionRate}%`), caption: "Leads - Customers", icon: "global", href: leads() },
     ],
   ];
   const [row1, row2, row3] = rows;
@@ -269,10 +326,10 @@ export default function DashboardPage() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           {row3!.map((s) => <StatCard key={s.label} {...s} />)}
         </div>
-        <StageCards rows={data?.byStatus ?? (summary.error ? [] : null)} total={k?.totalLeads ?? 0} />
+        <StageCards rows={data?.byStatus ?? (summary.error ? [] : null)} total={k?.totalLeads ?? 0} reportFor={stageReport} />
         <div className="flex flex-col items-start gap-4 xl:flex-row">
-          <LeadsTrend rows={data?.byStatus ?? (summary.error ? [] : null)} />
-          <LeadSources rows={data?.bySource ?? (summary.error ? [] : null)} />
+          <LeadsTrend rows={data?.byStatus ?? (summary.error ? [] : null)} reportFor={stageReport} />
+          <LeadSources rows={data?.bySource ?? (summary.error ? [] : null)} reportFor={sourceReport} />
         </div>
       </div>
     </div>

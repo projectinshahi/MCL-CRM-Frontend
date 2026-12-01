@@ -6,10 +6,10 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "@/components/Icon";
 import { useConfirm, useToast } from "@/components/feedback";
 import { DetailSkeleton, SkeletonLines } from "@/components/skeletons";
-import { Badge, Field, Spinner, StageBadge } from "@/components/ui";
+import { Badge, col, Field, Spinner, StageBadge } from "@/components/ui";
 import { ActivityModal, activityLabel, CustomerEditModal, typeLabel, useCustomerStatus, type Customer, type CustomerActivity } from "@/components/customers/CustomerModals";
 import { AttachmentList, AttachmentPicker, type Attachment } from "@/components/leads/Attachments";
-import type { Lead } from "@/components/leads/LeadModals";
+import { dimensionsText, type Lead } from "@/components/leads/LeadModals";
 import { api, cap, dateTime, day, fieldErrors, inr, upload, useApi, type List } from "@/lib/api";
 import type { Picked } from "@/lib/attachments";
 import { formatPhone } from "@/lib/phone";
@@ -97,7 +97,7 @@ function LeadHistory({ leadId }: { leadId: string }) {
   );
 }
 
-/** A lead converted into this customer: its deal, shipment and files, read from the lead itself (never copied). */
+/** A lead of this customer (its first, a converted one, or one added later): its deal, shipment and files, read from the lead itself (never copied). */
 function ConvertedLead({ lead: l, original }: { lead: Lead; original: boolean }) {
   const s = l.shipment;
   return (
@@ -116,10 +116,14 @@ function ConvertedLead({ lead: l, original }: { lead: Lead; original: boolean })
       </div>
       <div className="grid gap-4 sm:grid-cols-3 sm:gap-x-4">
         <Info label="Value">{l.expectedValue != null && inr(l.expectedValue)}</Info>
+        <Info label="Rate">{l.rate != null && inr(l.rate)}</Info>
         <Info label="Priority">{cap(l.priority)}</Info>
         <Info label="Converted">{l.convertedAt && day(l.convertedAt)}</Info>
+        <Info label="Service">{l.service?.name}</Info>
+        <Info label="Quantity">{l.quantity}</Info>
         <Info label="Shipment Type">{s.shipmentType && cap(s.shipmentType)}</Info>
         <Info label="Destination Country">{s.destinationCountry}</Info>
+        <Info label="Dimensions (L × W × H)">{dimensionsText(l.dimensions)}</Info>
         <Info label="Commodity">{s.commodity}</Info>
         <Info label="Weight">{s.weightKg != null && `${s.weightKg} kg`}</Info>
         <Info label="Shipment Volume">{s.volume}</Info>
@@ -133,6 +137,35 @@ function ConvertedLead({ lead: l, original }: { lead: Lead; original: boolean })
       </div>
       {original && <LeadHistory leadId={l.id} />}
     </article>
+  );
+}
+
+// The customer's orders at a glance, one line per lead (newest first); each lead's full details follow below it.
+const HISTORY_COLS = [["Date", 92], ["Lead", 200], ["Service", 110], ["Destination", 120], ["Qty", 56], ["Rate", 96], ["Stage", 112]] as const;
+const historyCell = "shrink-0 pr-3 text-[14px] font-medium break-words text-black";
+function LeadHistoryTable({ leads }: { leads: Lead[] }) {
+  return (
+    <div className="overflow-x-auto">
+      <div role="table" aria-label="Lead history" className="flex min-w-[786px] flex-col">
+        <div role="row" className="flex border-b border-stroke2 pb-3 text-[13px] font-medium text-nav/80">
+          {HISTORY_COLS.map(([l, w]) => <p key={l} role="columnheader" className="shrink-0 pr-3" style={col(w)}>{l}</p>)}
+        </div>
+        {leads.map((l) => (
+          <div key={l.id} role="row" className="flex items-center border-b border-stroke2 py-2.5">
+            <p role="cell" className={historyCell} style={col(92)}>{day(l.createdAt)}</p>
+            <p role="cell" className={historyCell} style={col(200)}>
+              <Link href={`/leads/${l.id}`} className="hover:text-link hover:underline">{l.title}</Link>
+              <span className="block text-[12px] font-normal text-nav opacity-80" title={l.id}>Ref. {l.id.slice(0, 8)}</span>
+            </p>
+            <p role="cell" className={historyCell} style={col(110)}>{l.service?.name ?? "------"}</p>
+            <p role="cell" className={historyCell} style={col(120)}>{l.shipment.destinationCountry ?? "------"}</p>
+            <p role="cell" className={historyCell} style={col(56)}>{l.quantity ?? "------"}</p>
+            <p role="cell" className={historyCell} style={col(96)}>{l.rate != null ? inr(l.rate) : "------"}</p>
+            <div role="cell" className="shrink-0 pr-3" style={col(112)}><StageBadge status={l.status} width={80} /></div>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -322,7 +355,9 @@ export default function CustomerDetailPage() {
             <Activities customerId={c.id} list={activities} />
 
             <section className={card}>
-              <Heading icon="converted">Converted Leads</Heading>
+              {/* Every lead of this customer, newest first: repeat business is added to the same customer */}
+              <Heading icon="converted">Lead History{c.leads.length + c.hiddenLeads > 0 ? ` (${c.leads.length + c.hiddenLeads})` : ""}</Heading>
+              {c.leads.length > 0 && <LeadHistoryTable leads={c.leads} />}
               {c.leads.map((l) => (
                 <ConvertedLead key={l.id} lead={l} original={l.id === c.leadId} />
               ))}

@@ -6,7 +6,10 @@ import { useToast } from "@/components/feedback";
 import { PhoneInput } from "@/components/PhoneInput";
 import { Loading, Skeleton } from "@/components/skeletons";
 import { AttachmentList, AttachmentPicker, type Attachment } from "@/components/leads/Attachments";
-import { api, cap, dateTime, day, fieldErrors, upload, useApi } from "@/lib/api";
+import type { Customer } from "@/components/customers/CustomerModals";
+import { useMe } from "@/components/Shell";
+import { api, cap, dateTime, day, fieldErrors, upload, useApi, useDebounced, type List } from "@/lib/api";
+import { RATE_TYPES as CUSTOMER_TYPES, type RateType as CustomerType } from "@/lib/rates";
 import type { Picked } from "@/lib/attachments";
 import { phoneError } from "@/lib/phone";
 
@@ -20,18 +23,22 @@ export type Lead = {
   address: string | null;
   district: string | null;
   contact: { name: string | null; phone: string | null; email: string | null };
-  customerType: "direct" | "b2b" | null;
+  customerType: CustomerType | null; // B2B, DC or Co-Courier (CUSTOMER_TYPES)
   company: { name: string | null; location: string | null; email: string | null };
   source: Ref | null;
   status: Status;
   priority: "low" | "medium" | "high";
   expectedValue: number | null;
+  rate: number | null; // the rate quoted for the lead, ₹ (not its expected value)
   paymentStatus: "pending" | "completed";
   owner: Ref | null;
   shipment: Record<"destinationCountry" | "commodity" | "volume" | "pickupLocation" | "deliveryLocation", string | null> & {
     shipmentType: "air" | "water" | null;
     weightKg: number | null;
   };
+  service: Ref | null;
+  quantity: number | null;
+  dimensions: { length: number; width: number; height: number; unit: DimensionUnit } | null; // all four, or none
   attachments?: Attachment[]; // only on a single lead (detail, create), never in lists
   customer: { id: string; code: string; name: string; deleted: boolean } | null; // set once converted
   convertedAt: string | null;
@@ -41,13 +48,21 @@ export type Lead = {
 };
 
 export const PRIORITIES = ["low", "medium", "high"] as const;
+export type DimensionUnit = "cm" | "inch";
+export const UNITS: { value: DimensionUnit; label: string }[] = [
+  { value: "cm", label: "cm" },
+  { value: "inch", label: "in" },
+];
+/** "40 × 30 × 20 cm" */
+export const dimensionsText = (d: Lead["dimensions"]) => d && `${d.length} × ${d.width} × ${d.height} ${UNITS.find((u) => u.value === d.unit)?.label ?? d.unit}`;
 
 /** Lookups behind the Source / Assigned User / Stage selects (fetched while a form is open; the last copy shows at once). */
 export function useLookups(enabled = true) {
   const sources = useApi<(Ref & { active: boolean })[]>(enabled ? "/settings/lead-sources" : null, undefined, 0, { keep: true }).data ?? [];
   const statuses = useApi<Status[]>(enabled ? "/settings/lead-statuses" : null, undefined, 0, { keep: true }).data ?? [];
   const users = useApi<Ref[]>(enabled ? "/users/options" : null, undefined, 0, { keep: true }).data ?? [];
-  return { sources: sources.filter((s) => s.active), statuses, users };
+  const services = useApi<(Ref & { active: boolean })[]>(enabled ? "/settings/services" : null, undefined, 0, { keep: true }).data ?? [];
+  return { sources: sources.filter((s) => s.active), statuses, users, services: services.filter((s) => s.active) };
 }
 
 // ---------- inline field errors ----------
@@ -60,6 +75,11 @@ const INPUT_FOR: Record<string, string> = {
   "company.location": "companyLocation",
   "company.email": "companyEmail",
   expectedValue: "value",
+  "dimensions.length": "length",
+  "dimensions.width": "width",
+  "dimensions.height": "height",
+  "dimensions.unit": "unit",
+  companyName: "company", // the duplicate check before a new customer is made
   "shipment.destinationCountry": "destination",
   "shipment.commodity": "commodity",
   "shipment.shipmentType": "shipmentType",
@@ -138,13 +158,14 @@ export function PickField({ label, name, options, initial = "", placeholder, req
 const digits = (v: string) => v.replace(/[^\d.]/g, "");
 
 /** Form → API body. Blank fields become null on the server; sections a form lacks are left out (unchanged). */
-function leadBody(f: FormData, customerType?: "direct" | "b2b") {
+function leadBody(f: FormData) {
   const v = (k: string) => String(f.get(k) ?? "").trim();
   const has = (k: string) => f.has(k);
+  const dims = [v("length"), v("width"), v("height")];
   return {
     title: v("title"),
     contact: { name: v("customer"), phone: v("phone"), email: v("email") },
-    ...(customerType && { customerType }),
+    ...(has("customerType") && { customerType: v("customerType") }),
     ...(has("company") && { company: { name: v("company"), location: v("companyLocation"), email: v("companyEmail") } }),
     address: v("address"),
     description: v("description"),
@@ -153,7 +174,11 @@ function leadBody(f: FormData, customerType?: "direct" | "b2b") {
     ...(v("statusId") && { statusId: v("statusId") }),
     ...(v("priority") && { priority: v("priority") }),
     expectedValue: digits(v("value")),
+    rate: digits(v("rate")),
     ...(has("destination") && {
+      serviceId: v("serviceId"),
+      quantity: v("quantity"),
+      dimensions: dims.some(Boolean) ? { length: dims[0], width: dims[1], height: dims[2], unit: v("unit") } : null,
       shipment: {
         destinationCountry: v("destination"),
         commodity: v("commodity"),
@@ -213,6 +238,7 @@ function LeadFieldsBlock({ lead, contactRow, children }: { lead?: Lead; contactR
           <TextInput readOnly value={day(lead?.createdAt ?? new Date().toISOString())} className="opacity-60" />
         </Field>
         <Input label="Expected Value" name="value" placeholder="eg, ₹00000000" initial={lead?.expectedValue} />
+        <Input label="Rate" name="rate" placeholder="eg, ₹1500" initial={lead?.rate} />
       </Row>
       <Area label="Description" name="description" placeholder="eg., Ipsum is simply dummy text of the printing " initial={lead?.description} />
     </>
@@ -224,20 +250,61 @@ const SHIPMENT_TYPES: Option[] = [
   { value: "water", label: "Water" },
 ];
 
+/**
+ * Destination: a country from the list (searchable). A lead saved before the list keeps its own text (e.g. "UK"),
+ * offered as it is until another country is picked.
+ */
+function DestinationField({ initial }: { initial?: string | null }) {
+  const countries = useApi<string[]>("/settings/countries", undefined, 0, { keep: true }).data ?? [];
+  const [value, setValue] = useState(initial ?? "");
+  const [search, setSearch] = useState("");
+  const error = useErr("destination");
+  const q = search.trim().toLowerCase();
+  const names = value && countries.length && !countries.includes(value) ? [value, ...countries] : countries;
+  const options = [{ value: "", label: "None" }, ...names.filter((n) => n.toLowerCase().includes(q)).map((n) => ({ value: n, label: n }))];
+  return (
+    <Field label="Destination" error={error}>
+      <SelectField value={value} options={options} display={value} onChange={(v) => (setValue(v), setSearch(""))} placeholder="eg, Germany" search={search} onSearch={setSearch} invalid={!!error} />
+      <input suppressHydrationWarning type="hidden" name="destination" value={value} />
+    </Field>
+  );
+}
+
 /** "Logistic - Specific Fields": empty on Create, the lead's saved values on Edit. */
 function LogisticsFields({ lead }: { lead?: Lead }) {
   const s = lead?.shipment;
+  const d = lead?.dimensions;
+  const { services } = useLookups();
+  // Active services, plus the lead's own if it has since been deactivated (the lead keeps it)
+  const own = lead?.service && !services.some((x) => x.id === lead.service!.id) ? [lead.service] : [];
   return (
     <>
       <h3 className="border-b border-stroke2 pb-3 text-[16px] font-semibold tracking-[-0.32px] text-black">Logistic - Specific Fields</h3>
       <Row>
-        <Input label="Destination Country" name="destination" initial={s?.destinationCountry} />
+        <DestinationField initial={s?.destinationCountry} />
         <Input label="Commodity" name="commodity" initial={s?.commodity} />
+      </Row>
+      <Row>
+        <PickField
+          label="Service"
+          name="serviceId"
+          options={[{ value: "", label: "None" }, ...opts([...services, ...own])]}
+          initial={lead?.service?.id ?? ""}
+          placeholder={services.length ? "eg, Express" : "No services yet (Settings → Services)"}
+        />
+        <Input label="Quantity" name="quantity" placeholder="eg, 2" initial={lead?.quantity} />
       </Row>
       <Row>
         <PickField label="Shipment Type" name="shipmentType" options={SHIPMENT_TYPES} initial={s?.shipmentType ?? ""} placeholder="eg, Air" />
         <Input label="Weight" name="weight" placeholder="kg" initial={s?.weightKg} />
         <Input label="Shipment Volume" name="volume" initial={s?.volume} />
+      </Row>
+      {/* Product dimensions: length, width and height together, in cm or inches */}
+      <Row>
+        <Input label="Length" name="length" placeholder="eg, 40" initial={d?.length} />
+        <Input label="Width" name="width" placeholder="eg, 30" initial={d?.width} />
+        <Input label="Height" name="height" placeholder="eg, 20" initial={d?.height} />
+        <PickField label="Unit" name="unit" options={UNITS} initial={d?.unit ?? "cm"} />
       </Row>
       <Row>
         <Input label="Pickup Location" name="pickup" initial={s?.pickupLocation} />
@@ -250,11 +317,68 @@ function LogisticsFields({ lead }: { lead?: Lead }) {
 /** Checks before sending. A saved phone the user did not touch is neither re-checked nor sent. */
 function leadChecks(f: FormData, savedPhone = "") {
   const e: Record<string, string> = {};
-  if (!String(f.get("title") ?? "").trim()) e.title = "Enter a lead title";
+  const v = (k: string) => String(f.get(k) ?? "").trim();
+  if (!v("title")) e.title = "Enter a lead title";
   const phone = String(f.get("phone") ?? "");
   const problem = phone !== savedPhone && phoneError(phone);
   if (problem) e.phone = problem;
+  if (v("quantity") && !/^[1-9]\d{0,5}$/.test(v("quantity"))) e.quantity = "Enter a whole number of 1 or more";
+  const dims = ["length", "width", "height"] as const;
+  if (dims.some((k) => v(k)))
+    for (const k of dims) {
+      if (!v(k)) e[k] = "Enter length, width and height, or none of them";
+      else if (!/^\d{1,6}(\.\d{1,2})?$/.test(v(k)) || Number(v(k)) <= 0) e[k] = "Enter a size above 0, with at most 2 decimals";
+    }
   return e;
+}
+
+/** Customer Type: B2B, DC or Co-Courier; its value travels with the form. */
+function CustomerTypeField({ value, onChange }: { value: CustomerType | ""; onChange: (t: CustomerType) => void }) {
+  const error = useErr("customerType");
+  return (
+    <Field label="Customer Type" error={error}>
+      <SelectField value={value} options={CUSTOMER_TYPES} display={CUSTOMER_TYPES.find((t) => t.value === value)?.label ?? ""} onChange={(t) => onChange(t as CustomerType)} placeholder="Customer Type" invalid={!!error} />
+      <input suppressHydrationWarning type="hidden" name="customerType" value={value} />
+    </Field>
+  );
+}
+
+/** Business customers (B2B and Co-Courier) have company details; direct customers (DC) don't. */
+const hasCompany = (t: CustomerType | "") => t === "b2b" || t === "co_courier";
+function CompanyFields({ lead }: { lead?: Lead }) {
+  return (
+    <>
+      <Input label="Company Name" name="company" placeholder="eg., Custom" initial={lead?.company.name} />
+      <Row>
+        <Input label="Company Location" name="companyLocation" placeholder="eg, Karnataka" initial={lead?.company.location} />
+        <Input label="Company EMail" name="companyEmail" type="email" placeholder="eg, asdfg@gmail.com" initial={lead?.company.email} />
+      </Row>
+    </>
+  );
+}
+
+type Match = Customer & { matchedOn: string[] };
+const customerLabel = (c: Customer) => `${c.code} · ${c.name}${c.company ? ` · ${c.company}` : ""}`;
+const NEW_CUSTOMER = "New customer (created with this lead)";
+
+/** The customer a new lead is for: a new one made from the lead (the default), or an existing one (repeat business). */
+function ExistingCustomerField({ value, onChange }: { value: Customer | null; onChange: (c: Customer | null) => void }) {
+  const [search, setSearch] = useState("");
+  const q = useDebounced(search.trim(), 250);
+  const items = useApi<List<Customer>>("/customers", { q, pageSize: 20 }, 0, { keep: true }).data?.items ?? [];
+  const shown = value && !items.some((c) => c.id === value.id) ? [value, ...items] : items;
+  return (
+    <Field label="Customer">
+      <SelectField
+        value={value?.id ?? ""}
+        options={[{ value: "", label: NEW_CUSTOMER }, ...shown.map((c) => ({ value: c.id, label: customerLabel(c) }))]}
+        display={value ? customerLabel(value) : NEW_CUSTOMER}
+        onChange={(id) => (onChange(shown.find((c) => c.id === id) ?? null), setSearch(""))}
+        search={search}
+        onSearch={setSearch}
+      />
+    </Field>
+  );
 }
 
 export function PhoneField({ initial }: { initial?: string | null }) {
@@ -270,7 +394,13 @@ export function PhoneField({ initial }: { initial?: string | null }) {
 /* ---------- Create Lead (1:7358 Direct / 1:7470 B2B) ---------- */
 function CreateLeadForm({ onClose, onCreate }: { onClose: () => void; onCreate: (lead: Lead) => void }) {
   const form = useRef<HTMLFormElement>(null);
-  const [type, setType] = useState<"Direct" | "B2B">("Direct");
+  const [type, setType] = useState<CustomerType>("dc");
+  // Repeat business: the existing customer the lead is for; or, when Done finds customers that may be the same,
+  // those, until one is picked or a new customer is confirmed. Needs Customers access (else: always a new customer).
+  const seesCustomers = !!useMe()?.permissions.includes("customers");
+  const [existing, setExisting] = useState<Customer | null>(null);
+  const [matches, setMatches] = useState<Match[] | null>(null);
+  const newConfirmed = useRef(false);
   const [files, setFiles] = useState<Picked[]>([]);
   const [progress, setProgress] = useState<number | null>(null);
   // One id per form: a second Done (or a retry after a lost response) finds this lead instead of making another.
@@ -282,12 +412,18 @@ function CreateLeadForm({ onClose, onCreate }: { onClose: () => void; onCreate: 
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const checks = leadChecks(f);
-    // The lead's customer is created with it, named after the contact or the company (as the server requires).
-    if (!String(f.get("customer") ?? "").trim() && !String(f.get("company") ?? "").trim()) checks.customer = "Enter the customer's name, or a company name for a B2B lead";
+    // A new customer is created with the lead, named after the contact or the company (as the server requires).
+    if (!existing && !String(f.get("customer") ?? "").trim() && !String(f.get("company") ?? "").trim()) checks.customer = "Enter the customer's name, or a company name for a B2B lead";
     if (files.some((x) => x.preparing)) checks.attachments = "Wait until the files have finished compressing.";
     else if (files.some((x) => x.error)) checks.attachments = "Remove the files marked in red, or replace them, before saving.";
     run(e.currentTarget, checks, async () => {
-      const body = { ...leadBody(f, type === "B2B" ? "b2b" : "direct"), id: leadId };
+      // Before a new customer is made: existing ones with the same email, phone or company (never the name alone)
+      if (seesCustomers && !existing && !newConfirmed.current) {
+        const v = (k: string) => String(f.get(k) ?? "").trim();
+        const found = await api<{ matches: Match[] }>("/customers/matches", { method: "POST", body: { phone: v("phone"), email: v("email"), companyName: v("company"), companyEmail: v("companyEmail") } });
+        if (found.matches.length) return setMatches(found.matches);
+      }
+      const body = { ...leadBody(f), id: leadId, ...(existing && { customerId: existing.id }) };
       let lead: Lead;
       if (files.length) {
         const form = new FormData();
@@ -303,7 +439,8 @@ function CreateLeadForm({ onClose, onCreate }: { onClose: () => void; onCreate: 
       } else lead = await api<Lead>("/leads", { method: "POST", body });
       const n = lead.attachments?.length ?? 0;
       const withFiles = n ? ` with ${n} file${n === 1 ? "" : "s"}` : "";
-      toast.success("Lead created", `“${lead.title}” was added to the pipeline${withFiles}${lead.customer ? `, and customer ${lead.customer.code} was created` : ""}.`);
+      const customer = !lead.customer ? "" : existing ? `, for customer ${lead.customer.code}` : `, and customer ${lead.customer.code} was created`;
+      toast.success("Lead created", `“${lead.title}” was added to the pipeline${withFiles}${customer}.`);
       onCreate(lead);
     });
   };
@@ -315,6 +452,7 @@ function CreateLeadForm({ onClose, onCreate }: { onClose: () => void; onCreate: 
         <LeadFieldsBlock
           contactRow={
             <>
+              {seesCustomers && <ExistingCustomerField value={existing} onChange={(c) => (setExisting(c), setMatches(null))} />}
               <Row>
                 <Input label="Customer Name" name="customer" placeholder="eg, Praveen" />
                 <PhoneField />
@@ -322,22 +460,12 @@ function CreateLeadForm({ onClose, onCreate }: { onClose: () => void; onCreate: 
               <Row>
                 <Input label="EMail" name="email" type="email" placeholder="eg, asdfg@gmail.com" />
                 {/* Figma 1:7760 / 1:7765: the same dropdown as every other field */}
-                <Field label="Customer Type">
-                  <SelectField value={type} options={["Direct", "B2B"]} onChange={(t) => setType(t as "Direct" | "B2B")} placeholder="Customer Type" />
-                </Field>
+                <CustomerTypeField value={type} onChange={setType} />
               </Row>
             </>
           }
         >
-          {type === "B2B" && (
-            <>
-              <Input label="Company Name" name="company" placeholder="eg., Custom" />
-              <Row>
-                <Input label="Company Location" name="companyLocation" placeholder="eg, Karnataka" />
-                <Input label="Company EMail" name="companyEmail" type="email" placeholder="eg, asdfg@gmail.com" />
-              </Row>
-            </>
-          )}
+          {hasCompany(type) && <CompanyFields />}
         </LeadFieldsBlock>
       </div>
 
@@ -345,6 +473,36 @@ function CreateLeadForm({ onClose, onCreate }: { onClose: () => void; onCreate: 
       <Field label="Attach Files" htmlFor={filesId} error={errors.attachments}>
         <AttachmentPicker id={filesId} items={files} setItems={setFiles} disabled={pending} />
       </Field>
+      {matches && (
+        <div role="alert" className="flex flex-col gap-2 rounded-[12px] border border-warn/40 bg-warn/10 px-3.5 py-3 text-[14px] text-black">
+          <p className="font-semibold">This customer may already exist</p>
+          <p className="text-[13px] text-nav">Add the lead to an existing customer, so no duplicate is created:</p>
+          <ul className="flex flex-col gap-1.5">
+            {matches.map((m) => (
+              <li key={m.id} className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {customerLabel(m)} <span className="text-[13px] text-nav">(same {m.matchedOn.join(", ")})</span>
+                </span>
+                <button suppressHydrationWarning type="button" onClick={() => (setExisting(m), setMatches(null))} className="cursor-pointer text-[14px] font-semibold text-link hover:underline">
+                  Use this customer
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button
+            suppressHydrationWarning
+            type="button"
+            onClick={() => {
+              newConfirmed.current = true;
+              setMatches(null);
+              form.current?.requestSubmit();
+            }}
+            className="cursor-pointer self-start text-[14px] font-semibold text-link hover:underline"
+          >
+            Create a new customer anyway
+          </button>
+        </div>
+      )}
       <ModalActions
         onCancel={onClose}
         onDone={() => form.current?.requestSubmit()}
@@ -367,6 +525,7 @@ export function CreateLeadModal({ open, onClose, onCreate }: { open: boolean; on
 /* ---------- Edit Lead (1:7595) ---------- */
 function EditLeadForm({ lead, onClose, onSaved }: { lead: Lead; onClose: () => void; onSaved: (lead: Lead) => void }) {
   const form = useRef<HTMLFormElement>(null);
+  const [type, setType] = useState<CustomerType | "">(lead.customerType ?? "");
   const { pending, errors, run, clearOnInput, toast } = useFormSubmit("Couldn't save the lead");
   return (
     <ErrCtx value={errors}>
@@ -396,13 +555,18 @@ function EditLeadForm({ lead, onClose, onSaved }: { lead: Lead; onClose: () => v
         <LeadFieldsBlock
           lead={lead}
           contactRow={
-            <Row>
-              <Input label="Customer Name" name="customer" placeholder="eg, Praveen" initial={lead.contact.name} />
-              <PhoneField initial={lead.contact.phone} />
-              <Input label="EMail" name="email" type="email" placeholder="eg, asdfg@gmail.com" initial={lead.contact.email} />
-            </Row>
+            <>
+              <Row>
+                <Input label="Customer Name" name="customer" placeholder="eg, Praveen" initial={lead.contact.name} />
+                <PhoneField initial={lead.contact.phone} />
+                <Input label="EMail" name="email" type="email" placeholder="eg, asdfg@gmail.com" initial={lead.contact.email} />
+              </Row>
+              <CustomerTypeField value={type} onChange={setType} />
+            </>
           }
-        />
+        >
+          {hasCompany(type) && <CompanyFields lead={lead} />}
+        </LeadFieldsBlock>
       </div>
       <LogisticsFields lead={lead} />
       <SavedFiles lead={lead} />
