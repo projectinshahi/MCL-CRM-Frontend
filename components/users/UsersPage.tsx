@@ -8,6 +8,7 @@ import { SkeletonRows, SubtitleSkeleton } from "@/components/skeletons";
 import { activeFilters, Badge, col, EmptyState, IconButton, LoadFailed, Modal, ModalActions, Pagination, Popover, PrimaryButton, SearchBox, SelectField, TextInput, ToolButton } from "@/components/ui";
 import { api, cap, day, fieldErrors, paging, pastEnd, useApi, useDebounced, type List } from "@/lib/api";
 import { phoneError } from "@/lib/phone";
+import { BRANCH_LABEL, type BranchAccess } from "@/lib/transfers";
 import { useMe } from "@/components/Shell";
 import { UField, USER_MODAL, WIDE_ACTIONS } from "./form";
 import { SectionHeader, UnderlineTabs } from "./SectionHeader";
@@ -24,6 +25,7 @@ type User = {
   phone: string | null;
   status: "active" | "inactive";
   role: { id: string; name: string };
+  branch: BranchAccess | null; // internal transfers
   assignedLeads: number;
   convertedLeads: number;
   createdAt: string;
@@ -37,8 +39,10 @@ const HEAD: [string, number, string?][] = [
 ];
 const cell = "text-[14px] font-medium break-words text-black";
 
-type Draft = { name: string; email: string; phone: string; role: string; password: string };
-const EMPTY: Draft = { name: "", email: "", phone: "", role: "", password: "" };
+type Draft = { name: string; email: string; phone: string; role: string; password: string; branch: BranchAccess | "" };
+const EMPTY: Draft = { name: "", email: "", phone: "", role: "", password: "", branch: "" };
+// Internal transfers: the branch they dispatch from and receive at
+const BRANCH_OPTIONS = [{ value: "", label: "No branch" }, ...(["kochi", "kozhikode", "all"] as const).map((b) => ({ value: b, label: BRANCH_LABEL[b] }))];
 type Filter = { roleId?: string; status?: User["status"] };
 
 export function UsersPage() {
@@ -74,7 +78,7 @@ export function UsersPage() {
   const filtered = !!(query.trim() || filter.roleId || filter.status);
 
   const open = (u?: User) => {
-    setDraft(u ? { name: u.name, email: u.email, phone: u.phone ?? "", role: u.role.name, password: "" } : EMPTY);
+    setDraft(u ? { name: u.name, email: u.email, phone: u.phone ?? "", role: u.role.name, password: "", branch: u.branch ?? "" } : EMPTY);
     setSavedPhone(u?.phone ?? "");
     setErrors({});
     setEditing(u ? u.id : "");
@@ -109,7 +113,7 @@ export function UsersPage() {
     if (Object.keys(local).length) return;
     setSaving(true);
     // An untouched phone is left out, so a number saved in an older format is never rewritten by an unrelated edit.
-    const body = { name: draft.name, email: draft.email, phone: draft.phone === savedPhone ? undefined : draft.phone, roleId };
+    const body = { name: draft.name, email: draft.email, phone: draft.phone === savedPhone ? undefined : draft.phone, roleId, branch: draft.branch || null };
     try {
       if (editing) {
         const newPassword = draft.password; // sent only when typed: a blank field must not reset anything
@@ -287,6 +291,9 @@ export function UsersPage() {
         {editing && passwordField}
         <UField label="Roles" error={errors.roleId} required>
           <SelectField value={draft.role} options={roles.map((r) => r.name)} onChange={set("role")} placeholder="Admin" invalid={!!errors.roleId} />
+        </UField>
+        <UField label="Branch (Internal Transfers)" error={errors.branch}>
+          <SelectField value={draft.branch} options={BRANCH_OPTIONS} display={BRANCH_OPTIONS.find((o) => o.value === draft.branch)?.label} onChange={set("branch")} invalid={!!errors.branch} />
         </UField>
         {/* Business decision: the admin sets the first password here; no invite email. */}
         {!editing && passwordField}

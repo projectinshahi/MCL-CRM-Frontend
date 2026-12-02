@@ -29,8 +29,12 @@ export const MODULES: Module[] = [
     key: "operations",
     name: "Operations",
     icon: "truck",
-    access: "Shipments, Excel import",
-    pages: [{ label: "All Operations", icon: "truck", href: "/operations", perm: "operations" }],
+    access: "Shipments, Excel import, Internal Transfers",
+    pages: [
+      { label: "All Operations", icon: "truck", href: "/operations", perm: "operations" },
+      // Its own permission: a role can have transfers without the shipments, or the other way round
+      { label: "Internal Transfers", icon: "converted", href: "/operations/transfers", perm: "transfers" },
+    ],
   },
   { key: "bde", name: "BDE", icon: "call", access: "Dashboard, Leads, Follow Ups", pages: [] },
   { key: "finance", name: "Finance", icon: "bitcoin-card", access: "Dashboard, Leads, Follow Ups", pages: [] },
@@ -55,7 +59,9 @@ export const moduleOf = (pathname: string) => MODULES.find((m) => m.pages.some((
 
 /** Every page the shell knows, for its "No access" check. */
 export const ALL_PAGES: NavPage[] = [...MODULES.flatMap((m) => m.pages), ...SHARED, MODULES_PAGE];
-export const pageOf = (pathname: string) => ALL_PAGES.find((p) => covers(p.href, pathname));
+/** The page an address belongs to: the most specific one (/operations/transfers/1 is Internal Transfers, not All Operations). */
+export const pageOf = (pathname: string) =>
+  ALL_PAGES.filter((p) => covers(p.href, pathname)).reduce<NavPage | undefined>((best, p) => (!best || p.href.length > best.href.length ? p : best), undefined);
 
 /**
  * Where a user goes after signing in: the address they first asked for when it is one of this site's pages they may

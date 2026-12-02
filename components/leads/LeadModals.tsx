@@ -345,13 +345,13 @@ function CustomerTypeField({ value, onChange }: { value: CustomerType | ""; onCh
 
 /** Business customers (B2B and Co-Courier) have company details; direct customers (DC) don't. */
 const hasCompany = (t: CustomerType | "") => t === "b2b" || t === "co_courier";
-function CompanyFields({ lead }: { lead?: Lead }) {
+function CompanyFields({ company }: { company?: Lead["company"] }) {
   return (
     <>
-      <Input label="Company Name" name="company" placeholder="eg., Custom" initial={lead?.company.name} />
+      <Input label="Company Name" name="company" placeholder="eg., Custom" initial={company?.name} />
       <Row>
-        <Input label="Company Location" name="companyLocation" placeholder="eg, Karnataka" initial={lead?.company.location} />
-        <Input label="Company EMail" name="companyEmail" type="email" placeholder="eg, asdfg@gmail.com" initial={lead?.company.email} />
+        <Input label="Company Location" name="companyLocation" placeholder="eg, Karnataka" initial={company?.location} />
+        <Input label="Company EMail" name="companyEmail" type="email" placeholder="eg, asdfg@gmail.com" initial={company?.email} />
       </Row>
     </>
   );
@@ -365,7 +365,9 @@ const NEW_CUSTOMER = "New customer (created with this lead)";
 function ExistingCustomerField({ value, onChange }: { value: Customer | null; onChange: (c: Customer | null) => void }) {
   const [search, setSearch] = useState("");
   const q = useDebounced(search.trim(), 250);
-  const items = useApi<List<Customer>>("/customers", { q, pageSize: 20 }, 0, { keep: true }).data?.items ?? [];
+  // ponytail: the newest 100 (the API's page limit) scroll in the list; older ones are found by search. Load more on
+  // scroll once there are many more customers than that.
+  const items = useApi<List<Customer>>("/customers", { q, pageSize: 100 }, 0, { keep: true }).data?.items ?? [];
   const shown = value && !items.some((c) => c.id === value.id) ? [value, ...items] : items;
   return (
     <Field label="Customer">
@@ -401,6 +403,14 @@ function CreateLeadForm({ onClose, onCreate }: { onClose: () => void; onCreate: 
   const [existing, setExisting] = useState<Customer | null>(null);
   const [matches, setMatches] = useState<Match[] | null>(null);
   const newConfirmed = useRef(false);
+  // Picking a customer fills the customer fields from its record (they remount with its values: key below); back to
+  // "New customer" they start empty again, with the default type.
+  const pick = (c: Customer | null) => {
+    setExisting(c);
+    setMatches(null);
+    setType(CUSTOMER_TYPES.find((t) => t.value === c?.type)?.value ?? "dc");
+  };
+  const filledFrom = existing?.id ?? "new";
   const [files, setFiles] = useState<Picked[]>([]);
   const [progress, setProgress] = useState<number | null>(null);
   // One id per form: a second Done (or a retry after a lost response) finds this lead instead of making another.
@@ -452,20 +462,20 @@ function CreateLeadForm({ onClose, onCreate }: { onClose: () => void; onCreate: 
         <LeadFieldsBlock
           contactRow={
             <>
-              {seesCustomers && <ExistingCustomerField value={existing} onChange={(c) => (setExisting(c), setMatches(null))} />}
-              <Row>
-                <Input label="Customer Name" name="customer" placeholder="eg, Praveen" />
-                <PhoneField />
+              {seesCustomers && <ExistingCustomerField value={existing} onChange={pick} />}
+              <Row key={`contact-${filledFrom}`}>
+                <Input label="Customer Name" name="customer" placeholder="eg, Praveen" initial={existing?.name} />
+                <PhoneField initial={existing?.phone} />
               </Row>
               <Row>
-                <Input label="EMail" name="email" type="email" placeholder="eg, asdfg@gmail.com" />
+                <Input key={`email-${filledFrom}`} label="EMail" name="email" type="email" placeholder="eg, asdfg@gmail.com" initial={existing?.email} />
                 {/* Figma 1:7760 / 1:7765: the same dropdown as every other field */}
                 <CustomerTypeField value={type} onChange={setType} />
               </Row>
             </>
           }
         >
-          {hasCompany(type) && <CompanyFields />}
+          {hasCompany(type) && <CompanyFields key={filledFrom} company={existing ? { name: existing.company, location: existing.companyLocation, email: existing.companyEmail } : undefined} />}
         </LeadFieldsBlock>
       </div>
 
@@ -483,7 +493,7 @@ function CreateLeadForm({ onClose, onCreate }: { onClose: () => void; onCreate: 
                 <span>
                   {customerLabel(m)} <span className="text-[13px] text-nav">(same {m.matchedOn.join(", ")})</span>
                 </span>
-                <button suppressHydrationWarning type="button" onClick={() => (setExisting(m), setMatches(null))} className="cursor-pointer text-[14px] font-semibold text-link hover:underline">
+                <button suppressHydrationWarning type="button" onClick={() => pick(m)} className="cursor-pointer text-[14px] font-semibold text-link hover:underline">
                   Use this customer
                 </button>
               </li>
@@ -565,7 +575,7 @@ function EditLeadForm({ lead, onClose, onSaved }: { lead: Lead; onClose: () => v
             </>
           }
         >
-          {hasCompany(type) && <CompanyFields lead={lead} />}
+          {hasCompany(type) && <CompanyFields company={lead.company} />}
         </LeadFieldsBlock>
       </div>
       <LogisticsFields lead={lead} />

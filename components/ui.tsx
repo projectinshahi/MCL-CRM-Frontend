@@ -725,8 +725,10 @@ export function SelectField({ value, options, onChange, placeholder, display, se
             />
           )}
           {/* A listbox: Up/Down/Home/End move between options, Enter or Space picks, Escape closes; the chosen one is
-              marked and takes focus when the list opens (with a search box, typing comes first). */}
-          <ul role="listbox" aria-label={placeholder ?? "Options"} onKeyDown={moveFocus}>
+              marked and takes focus when the list opens (with a search box, typing comes first). A searchable list is
+              long (customers, countries): it scrolls on its own under the search box, which stays in place, and its
+              scrolling never moves the dialog behind it. */}
+          <ul role="listbox" aria-label={placeholder ?? "Options"} onKeyDown={moveFocus} className={onSearch ? "max-h-60 overflow-y-auto overscroll-contain" : undefined}>
             {items.map((o) => {
               const chosen = o.value === value;
               return (

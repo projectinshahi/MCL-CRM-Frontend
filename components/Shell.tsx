@@ -8,6 +8,7 @@ import { useDismissConfirm, useToast } from "@/components/feedback";
 import { api, ApiError, flash, useApi } from "@/lib/api";
 import { can, landing, MODULES_PAGE, moduleOf, modulesFor, pageOf, SHARED } from "@/lib/modules";
 import { setTheme, useTheme } from "@/lib/theme";
+import type { BranchAccess } from "@/lib/transfers";
 import { Icon, type IconName } from "./Icon";
 import { Loading, Skeleton } from "./skeletons";
 import { LoadFailed, noteNavigation, useEscape } from "./ui";
@@ -27,7 +28,7 @@ function lastModule() {
   }
 }
 
-export type Me = { id: string; name: string; email: string; initials: string; role: { id: string; name: string }; permissions: string[] };
+export type Me = { id: string; name: string; email: string; initials: string; role: { id: string; name: string }; branch: BranchAccess | null; permissions: string[] };
 const MeCtx = createContext<Me | null>(null);
 /** The signed-in user (null while loading). */
 export const useMe = () => use(MeCtx);
@@ -185,9 +186,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   // Nothing is listed until the user's permissions are known, so forbidden items never flash in.
   const perms = me?.permissions ?? [];
-  const isActive = (href?: string) => !!href && (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`));
   // A page the role lacks shows a notice instead of an empty, half-working screen.
   const page = pageOf(pathname);
+  // One entry is current: the most specific page holding this address (Internal Transfers, not All Operations too).
+  const isActive = (href?: string) => !!href && page?.href === href;
   const denied = !!me && !!page && !can(perms, page);
   const home = me ? landing(perms) : null;
   // The Modules page is the landing screen: no module sidebar there. Every other page shows its module's sidebar
