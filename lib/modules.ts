@@ -1,8 +1,8 @@
 // Modules group the app's existing pages into workspaces (owner's decision, 20 Oct 2026: the Figma cards Sales, BDE
-// and Finance; Sales holds every page built so far, BDE and Finance show as coming soon until they have pages). A page
-// keeps its one URL: the module is worked out from the address, so direct links, refreshes and Back/Forward always
-// show the right sidebar. Access stays per page permission, checked again by the API on every request: a module is
-// only a way of grouping what a role may open.
+// and Finance; Finance shows as coming soon until it has pages; 3 Dec 2026: BDE renamed Users Management, holding User
+// and Role Management, moved out of Sales). A page keeps its one URL: the module is worked out from the address, so
+// direct links, refreshes and Back/Forward always show the right sidebar. Access stays per page permission, checked
+// again by the API on every request: a module is only a way of grouping what a role may open.
 import type { IconName } from "@/components/Icon";
 
 export type NavPage = { label: string; icon: IconName; href: string; perm: string };
@@ -21,7 +21,6 @@ export const MODULES: Module[] = [
       { label: "Customers", icon: "profile-2user", href: "/customers", perm: "customers" },
       { label: "Follow-Ups", icon: "followups-nav", href: "/follow-ups", perm: "follow_ups" },
       { label: "Rate Calculator", icon: "calculator", href: "/calculator", perm: "calculator" },
-      { label: "Users", icon: "profile-tick", href: "/users", perm: "users" },
       { label: "Settings", icon: "settings-nav", href: "/settings", perm: "settings" },
     ],
   },
@@ -36,7 +35,16 @@ export const MODULES: Module[] = [
       { label: "Internal Transfers", icon: "converted", href: "/operations/transfers", perm: "transfers" },
     ],
   },
-  { key: "bde", name: "BDE", icon: "call", access: "Dashboard, Leads, Follow Ups", pages: [] },
+  {
+    // Was "BDE" (same key, so the module keeps its identity). Opened by the "users" permission, as under Sales: the API
+    // guards /users, /roles and /permissions with it, and it also marks administrators. Role Management has no sidebar
+    // entry of its own (owner's choice, 3 Dec 2026): it is the Role tab of User Management, /users/roles.
+    key: "bde",
+    name: "Users Management",
+    icon: "profile-tick",
+    access: "User Management, Role Management",
+    pages: [{ label: "User Management", icon: "profile-tick", href: "/users", perm: "users" }],
+  },
   { key: "finance", name: "Finance", icon: "bitcoin-card", access: "Dashboard, Leads, Follow Ups", pages: [] },
 ];
 
