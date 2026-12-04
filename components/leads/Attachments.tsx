@@ -157,7 +157,7 @@ export function AttachmentList({ base, items, onRemove, removing }: { base: stri
             onClick={async () => {
               setBusy(a.id);
               try {
-                await download(`${base}/attachments/${a.id}`, a.fileName);
+                await download(`${base}/attachments/${a.id}`); // the API's name: the original one with its upload time
               } catch (err) {
                 toast.apiError(err, `Couldn't download “${a.fileName}”`);
               } finally {

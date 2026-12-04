@@ -14,7 +14,7 @@ import { cap, day, inr, paging, useApi, useDebounced, type List } from "@/lib/ap
 import { daysLabel } from "@/lib/period";
 
 // Dashboard → a figure's report: the records behind it, with the same filters and record scope as the figure (the
-// lead figures' period too), breakdowns, search, sort and pages, and a CSV download of all of it (every page).
+// lead figures' period too), breakdowns, search, sort and pages, and a download of all of it (every page): Excel for leads, CSV otherwise.
 // /reports?type=leads&stage=won&from=2026-11-01&to=2026-11-30 · type=customers&status=active · type=follow-ups&status=overdue
 
 type Kind = "leads" | "customers" | "follow-ups";
@@ -204,7 +204,7 @@ export default function ReportPage() {
                 <SelectField value={sort} options={LEAD_SORTS} display={LEAD_SORTS.find((s) => s.value === sort)?.label} onChange={setSort} />
               </div>
             )}
-            {/* Download: every record of this report (all pages), with its filters, search and order, as CSV */}
+            {/* Download: every record of this report (all pages), with its filters, search and order (leads: .xlsx; others: CSV) */}
             <ToolButton label="Download" icon="download" busy={report.busy} onClick={() => report.run(query)} />
           </div>
         </div>

@@ -98,15 +98,27 @@ export function upload<T>(path: string, body: FormData, onProgress?: (percent: n
   });
 }
 
+/** The file name a Content-Disposition gives: the exact (UTF-8) one when present, else the plain one. */
+export function dispositionName(header: string | null) {
+  const exact = /filename\*=UTF-8''([^;]+)/i.exec(header ?? "")?.[1];
+  if (exact)
+    try {
+      return decodeURIComponent(exact);
+    } catch {
+      // malformed: fall back to the plain name
+    }
+  return /filename="([^"]+)"/.exec(header ?? "")?.[1];
+}
+
 /**
- * Downloads a file the API streams (a lead attachment, a report) under `fileName`, or the name the API gives it;
- * resolves to that name. Failures are ApiErrors.
+ * Downloads a file the API streams (an attachment, a report) under `fileName`, or the name the API gives it (which
+ * carries the time the file was uploaded or generated); resolves to that name. Failures are ApiErrors.
  */
 export async function download(path: string, fileName?: string, query?: Query) {
   const res = await send(apiUrl(path, query));
   if (res.status === 401) sessionExpired();
   if (!res.ok) throw await toError(res);
-  const name = fileName ?? /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "download";
+  const name = fileName ?? dispositionName(res.headers.get("content-disposition")) ?? "download";
   const url = URL.createObjectURL(await res.blob());
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
   a.click();

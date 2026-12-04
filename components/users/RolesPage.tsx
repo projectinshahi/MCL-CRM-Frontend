@@ -6,7 +6,8 @@ import { useConfirm, useToast } from "@/components/feedback";
 import { Skeleton, SkeletonCards, SubtitleSkeleton } from "@/components/skeletons";
 import { LoadFailed, Modal, ModalActions, PrimaryButton, Spinner, TextInput } from "@/components/ui";
 import { api, fieldErrors, useApi, type List } from "@/lib/api";
-import { CaretInput, Chip, FieldLabel, PermissionPills, UField, USER_MODAL, WIDE_ACTIONS, toggle } from "./form";
+import { CaretInput, Chip, FieldLabel, UField, USER_MODAL, WIDE_ACTIONS, toggle } from "./form";
+import { PermissionTree } from "./PermissionTree";
 import { inter, SectionHeader, UnderlineTabs } from "./SectionHeader";
 import { USER_TABS, type RoleSummary as Role } from "./UsersPage";
 
@@ -175,6 +176,7 @@ export function RolesPage() {
     setPicking(true);
   };
   const togglePerm = (p: string) => setDraft((d) => ({ ...d, permissions: toggle(d.permissions, p) }));
+  const setPerms = (codes: string[]) => setDraft((d) => ({ ...d, permissions: codes }));
 
   return (
     <div className="flex flex-col gap-4 p-4 sm:p-6">
@@ -217,7 +219,7 @@ export function RolesPage() {
         </UField>
         <div className="flex flex-col gap-2">
           <FieldLabel>Permissions</FieldLabel>
-          <PermissionPills options={permissions} value={draft.permissions} onToggle={togglePerm} />
+          <PermissionTree catalogue={permissions} value={draft.permissions} onChange={setPerms} />
         </div>
         <div className={`-mt-1 ${WIDE_ACTIONS}`}>
           <ModalActions onCancel={() => setCreating(false)} onDone={create} pending={saving} pendingLabel="Creating…" />
@@ -234,7 +236,7 @@ export function RolesPage() {
         {picking ? (
           <>
             <FieldLabel>Permissions</FieldLabel>
-            <PermissionPills options={permissions} value={draft.permissions} onToggle={togglePerm} />
+            <PermissionTree catalogue={permissions} value={draft.permissions} onChange={setPerms} />
             <div className={WIDE_ACTIONS}>
               <ModalActions
                 onCancel={() => {

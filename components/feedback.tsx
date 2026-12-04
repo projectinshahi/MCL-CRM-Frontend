@@ -64,7 +64,7 @@ export function useRemove(onRemoved: () => void) {
 }
 
 /**
- * A Report button: downloads the list's CSV for its current search and filters (every matching record the user may
+ * A Report button: downloads the list's report file (leads: .xlsx, others: CSV) for its current search and filters (every matching record the user may
  * see, not just the page shown), one download at a time, and says how it went.
  */
 export function useReport(path: string, what: string) {

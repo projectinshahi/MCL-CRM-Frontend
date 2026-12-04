@@ -58,7 +58,7 @@ export function LeadTools({ className = "" }: { className?: string }) {
   return (
     <div className={`flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto ${className}`}>
       <SearchBox value={search} onChange={setSearch} />
-      {/* Report: every lead matching the search and filters (all pages), as CSV */}
+      {/* Report: every lead matching the search and filters (all pages), as an Excel workbook (.xlsx) */}
       <ToolButton label="Report" icon="download" busy={report.busy} onClick={() => report.run(query)} />
       <ToolButton label="Filter" icon="filter" btnRef={btn} count={activeFilters(filter)} onClick={() => setOpen((o) => !o)} />
       {/* Figma 1:7751: hangs from the Filter button, right edges lined up */}
