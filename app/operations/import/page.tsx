@@ -509,7 +509,7 @@ function RowsList({ id, initial }: { id: string; initial: (typeof VIEWS)[number]
         ))}
       </div>
       {!rows.data && !rows.error && <SkeletonLines rows={4} />}
-      {!rows.data && rows.error && <LoadFailed what="the rows" onRetry={rows.reload} />}
+      {!rows.data && rows.error && <LoadFailed what="rows" onRetry={rows.reload} />}
       {rows.data?.items.length === 0 && <EmptyState>No rows here.</EmptyState>}
       {rows.data && rows.data.items.length > 0 && (
         <ul className="flex flex-col divide-y divide-stroke2 border-y border-stroke2">

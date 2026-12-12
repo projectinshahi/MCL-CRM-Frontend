@@ -9,7 +9,6 @@ const SUB = [
   { label: "Rate Cards", href: "/settings/courier-rates" },
   { label: "Couriers & Accounts", href: "/settings/courier-rates/couriers" },
   { label: "Weight Rules", href: "/settings/courier-rates/weights" },
-  { label: "FedEx & Aramex", href: "/settings/courier-rates/fedex-aramex" },
 ];
 
 /** Settings → Courier Rate Management: the Settings tabs, then this section's own (rate cards, couriers, weight rules). */

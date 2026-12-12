@@ -84,7 +84,7 @@ export default function LeadsMonthlyPage() {
         </p>
       </div>
 
-      {period.error && <LoadFailed what="the figures" onRetry={period.reload} />}
+      {period.error && <LoadFailed what="figures" onRetry={period.reload} />}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Figure label="Leads created" value={fig((f) => String(f.count))} caption={chosen} />
         <Figure label="Active" value={fig((f) => String(f.active))} caption="In a stage neither won nor lost" />
@@ -124,7 +124,7 @@ export default function LeadsMonthlyPage() {
               ))}
             </div>
             {!m && !monthly.error && !tooLong && <SkeletonRows columns={COLS.map(([, w]) => w)} grow />}
-            {!m && monthly.error && !tooLong && <LoadFailed what="the months" onRetry={monthly.reload} />}
+            {!m && monthly.error && !tooLong && <LoadFailed what="months" onRetry={monthly.reload} />}
             {tooLong && <p className="border-b border-stroke2 py-8 text-center text-[14px] text-muted">The monthly breakdown covers up to {MAX_MONTHS / 12} years: pick a shorter range to see it month by month.</p>}
             {m?.months.length === 0 && <p className="border-b border-stroke2 py-8 text-center text-[14px] text-muted">No months of {spanLabel} have started yet.</p>}
             {m?.months.map((x) => {

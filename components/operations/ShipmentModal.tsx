@@ -65,7 +65,7 @@ export function ShipmentModal({ id, fields, options, onClose, onSaved }: {
   return (
     <Modal open={!!id} onClose={close} title={form ? `Edit ${title}` : title} className="w-[880px]">
       {!s && !shipment.error && <SkeletonLines rows={8} />}
-      {!s && shipment.error && <LoadFailed what="the shipment" onRetry={shipment.reload} />}
+      {!s && shipment.error && <LoadFailed what="shipment" onRetry={shipment.reload} />}
       {s && !form && (
         <>
           <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">

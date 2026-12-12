@@ -51,7 +51,7 @@ export default function RateCardPage() {
   return (
     <RatesFrame sub={0} action={<Link href="/settings/courier-rates" className={secondary}>Back to rate cards</Link>}>
       {!data && !c.error && <DetailSkeleton />}
-      {!data && c.error && <LoadFailed what="the rate card" onRetry={c.reload} />}
+      {!data && c.error && <LoadFailed what="rate card" onRetry={c.reload} />}
       {data && form && (
         <>
           <section className={card}>

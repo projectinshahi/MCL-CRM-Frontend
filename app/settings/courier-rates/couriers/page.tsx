@@ -1,37 +1,48 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { useRemove, useToast } from "@/components/feedback";
 import { card, checkbox, h2, primary, RatesFrame, secondary } from "@/components/rates/RatesFrame";
 import { SkeletonLines } from "@/components/skeletons";
-import { Badge, EmptyState, Field, IconButton, LoadFailed, Modal, ModalActions, TextInput } from "@/components/ui";
+import { Badge, EmptyState, Field, IconButton, LoadFailed, Modal, ModalActions, SelectField, TextInput } from "@/components/ui";
 import { api, fieldErrors, useApi } from "@/lib/api";
-import { label, money, RATE_TYPES, type Account, type Courier, type Pricing, type RateType } from "@/lib/rates";
+import { label, money, RATE_TYPES, type Account, type Courier, type Pricing, type RateType, type Surcharge } from "@/lib/rates";
 
-// Couriers (DTDC, DHL, FedEx, …: as the administrator names them) with their ESS, FSC and GST per rate type, and their
-// accounts: added, renamed, made inactive (their rate cards stop being used) or deleted (with their own rate cards).
+// Couriers (DTDC, DHL, FedEx, …: as the administrator names them) with their margin, ESS, FSC and GST per rate type,
+// their surcharge by destination (FedEx demand surcharge, Aramex ESS), and their accounts: added, renamed, made inactive
+// (their rate cards stop being used) or deleted (with their own rate cards).
 type Editing =
   | { what: "courier"; courier: Courier | null }
   | { what: "account"; courier: Courier; account: Account | null };
 
 const PRICE_FIELDS = [
+  { key: "marginPercent", label: "Margin (%)", placeholder: "0" },
   { key: "ess", label: "ESS (₹)", placeholder: "e.g. 150" },
-  { key: "fscPercent", label: "FSC (%)", placeholder: "e.g. 29" },
+  { key: "fscPercent", label: "FSC (%)", placeholder: "e.g. 59" },
   { key: "gstPercent", label: "GST (%)", placeholder: "e.g. 18" },
 ] as const;
+const REQUIRED = ["ess", "fscPercent", "gstPercent"] as const; // the margin is optional (0)
 type PriceForm = Record<RateType, Record<(typeof PRICE_FIELDS)[number]["key"], string>>;
 const priceForm = (list: Pricing[] = []) =>
   Object.fromEntries(RATE_TYPES.map(({ value }) => {
     const p = list.find((x) => x.rateType === value);
-    return [value, { ess: p?.ess ?? "", fscPercent: p?.fscPercent ?? "", gstPercent: p?.gstPercent ?? "" }];
+    return [value, { marginPercent: p && Number(p.marginPercent) ? p.marginPercent : "", ess: p?.ess ?? "", fscPercent: p?.fscPercent ?? "", gstPercent: p?.gstPercent ?? "" }];
   })) as PriceForm;
-const pricingText = (p: Pricing) => `ESS ${money(p.ess)} · FSC ${Number(p.fscPercent)}% · GST ${Number(p.gstPercent)}%`;
+const pricingText = (p: Pricing) => `${Number(p.marginPercent) ? `Margin ${Number(p.marginPercent)}% · ` : ""}ESS ${money(p.ess)} · FSC ${Number(p.fscPercent)}% · GST ${Number(p.gstPercent)}%`;
+type RegionForm = Surcharge & { key: number };
+const countriesText = (s: Surcharge) => (!s.countries.length ? "every other country" : s.countries.length <= 3 ? s.countries.join(", ") : `${s.countries.length} countries`);
 
 export default function CouriersPage() {
   const couriers = useApi<Courier[]>("/couriers");
   const [editing, setEditing] = useState<Editing | null>(null);
   const [form, setForm] = useState({ name: "", note: "", active: true });
   const [pricing, setPricing] = useState<PriceForm>(priceForm());
+  const [regions, setRegions] = useState<RegionForm[]>([]);
+  const [countrySearch, setCountrySearch] = useState<Record<number, string>>({});
+  const countries = useApi<string[]>(editing?.what === "courier" ? "/settings/countries" : null);
+  const nextKey = useRef(0);
+  const region = (s?: Surcharge): RegionForm => ({ key: ++nextKey.current, name: s?.name ?? "", countries: s?.countries ?? [], perKg: s?.perKg ?? "", minCharge: s && Number(s.minCharge) ? s.minCharge : "" });
+  const setRegion = (key: number, change: Partial<Surcharge>) => setRegions((list) => list.map((r) => (r.key === key ? { ...r, ...change } : r)));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const toast = useToast();
@@ -43,7 +54,7 @@ export default function CouriersPage() {
       title: `Delete ${c.name}?`,
       message: (
         <>
-          <b className="text-black">{c.name}</b> will be deleted with its {plural(c.rateCards, "rate card")}, {plural(c.accounts.length, "account")}, weight rules and pricing. To keep them, make it inactive instead (Edit).
+          <b className="text-black">{c.name}</b> will be deleted with its {plural(c.rateCards, "rate card")}, {plural(c.accounts.length, "account")}, weight rules, pricing and surcharges. To keep them, make it inactive instead (Edit).
         </>
       ),
       confirmLabel: "Delete",
@@ -71,21 +82,28 @@ export default function CouriersPage() {
     const item = e.what === "courier" ? e.courier : e.account;
     setForm({ name: item?.name ?? "", note: e.what === "account" ? (e.account?.note ?? "") : "", active: item?.active ?? true });
     setPricing(priceForm(e.what === "courier" ? e.courier?.pricing : undefined));
+    setRegions(e.what === "courier" ? (e.courier?.surcharges ?? []).map(region) : []);
+    setCountrySearch({});
     setErrors({});
   };
   const save = async () => {
     if (!editing || saving) return;
     if (!form.name.trim()) return setErrors({ name: "Enter a name" });
-    // The rate types filled in (all three values, or none: that rate type isn't priced for this courier)
-    const filled = RATE_TYPES.map(({ value }) => ({ rateType: value, ...pricing[value] })).filter((p) => PRICE_FIELDS.some((f) => p[f.key].trim()));
-    const partial = filled.find((p) => PRICE_FIELDS.some((f) => !p[f.key].trim()));
-    if (partial) return setErrors({ [`pricing.${partial.rateType}`]: `${label(RATE_TYPES, partial.rateType)}: enter ESS, FSC and GST, or leave all three empty.` });
+    // The rate types filled in (ESS, FSC and GST, the margin optional; or nothing: that rate type isn't priced for this courier)
+    const filled = RATE_TYPES.map(({ value }) => ({ rateType: value, ...pricing[value] }))
+      .filter((p) => PRICE_FIELDS.some((f) => p[f.key].trim()))
+      .map((p) => ({ ...p, marginPercent: p.marginPercent.trim() || "0" }));
+    const partial = filled.find((p) => REQUIRED.some((k) => !p[k].trim()));
+    if (partial) return setErrors({ [`pricing.${partial.rateType}`]: `${label(RATE_TYPES, partial.rateType)}: enter ESS, FSC and GST (the margin may stay empty), or leave the row empty.` });
+    const surcharges = regions.map((r) => ({ name: r.name.trim(), countries: r.countries, perKg: r.perKg.trim(), minCharge: r.minCharge.trim() || "0" }));
+    const missing = Object.fromEntries(surcharges.flatMap((s, i) => [...(s.name ? [] : [[`surcharges.${i}.name`, "Name the region."]]), ...(s.perKg ? [] : [[`surcharges.${i}.perKg`, "Enter the ₹ per kg."]])]));
+    if (Object.keys(missing).length) return setErrors(missing);
     setSaving(true);
     try {
       if (editing.what === "courier")
         await (editing.courier
-          ? api(`/couriers/${editing.courier.id}`, { method: "PATCH", body: { name: form.name, active: form.active, pricing: filled } })
-          : api("/couriers", { method: "POST", body: { name: form.name, pricing: filled } }));
+          ? api(`/couriers/${editing.courier.id}`, { method: "PATCH", body: { name: form.name, active: form.active, pricing: filled, surcharges } })
+          : api("/couriers", { method: "POST", body: { name: form.name, pricing: filled, surcharges } }));
       else
         await (editing.account
           ? api(`/courier-accounts/${editing.account.id}`, { method: "PATCH", body: { name: form.name, note: form.note || null, active: form.active } })
@@ -139,6 +157,21 @@ export default function CouriersPage() {
               ))}
             </ul>
           )}
+          {c.surcharges.length > 0 && (
+            <div className="flex flex-col gap-1">
+              <p className="text-[13px] font-medium text-black opacity-70">Surcharge by destination (international rates)</p>
+              <ul className="flex flex-wrap gap-x-6 gap-y-1 text-[14px] text-black">
+                {c.surcharges.map((s) => (
+                  <li key={s.name} title={s.countries.join(", ") || undefined}>
+                    <b>{s.name}</b>{" "}
+                    <span className="text-nav">
+                      {money(s.perKg)}/kg{Number(s.minCharge) ? `, min ${money(s.minCharge)}` : ""} · {countriesText(s)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {c.accounts.length === 0 ? (
             <p className="text-[14px] text-nav">No accounts: its rate cards are general rates. Add an account for rates negotiated for it.</p>
           ) : (
@@ -166,7 +199,7 @@ export default function CouriersPage() {
         open={!!editing}
         onClose={() => setEditing(null)}
         title={editing?.what === "courier" ? (isNew ? "Add courier" : "Edit courier") : isNew ? `Add ${editing?.courier?.name} account` : "Edit account"}
-        className={`${editing?.what === "courier" ? "w-[560px]" : "w-[480px]"} gap-4!`}
+        className={`${editing?.what === "courier" ? "w-[720px]" : "w-[480px]"} gap-4!`}
       >
         <Field label={editing?.what === "courier" ? "Courier name" : "Account name or number"} error={errors.name} required>
           <TextInput value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} aria-invalid={!!errors.name || undefined} onKeyDown={(e) => e.key === "Enter" && save()} data-autofocus />
@@ -174,8 +207,8 @@ export default function CouriersPage() {
         {editing?.what === "courier" && (
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-1 text-[14px] font-medium text-black">Pricing by rate type</legend>
-            <p className="text-[13px] text-nav">Price = rate card price + ESS + FSC (% of the rate card price); GST is added on the price. Customers see only the price, GST and total. Leave a rate type empty if this courier has no rates of that type.</p>
-            <div className="grid grid-cols-[88px_repeat(3,minmax(0,1fr))] items-center gap-2">
+            <p className="text-[13px] text-nav">Rate = rate card price + margin. Price = rate + ESS + surcharge by destination + FSC (% of all three); GST is added on the price. Customers see only the price, GST and total. Leave a rate type empty if this courier has no rates of that type.</p>
+            <div className="grid grid-cols-[88px_repeat(4,minmax(0,1fr))] items-center gap-2">
               <span />
               {PRICE_FIELDS.map((f) => (
                 <span key={f.key} className="text-[13px] font-medium text-black opacity-70">{f.label}</span>
@@ -207,6 +240,56 @@ export default function CouriersPage() {
                 </p>
               );
             })}
+          </fieldset>
+        )}
+        {editing?.what === "courier" && (
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-1 text-[14px] font-medium text-black">Surcharge by destination</legend>
+            <p className="text-[13px] text-nav">On international rates, every rate type (e.g. FedEx&apos;s demand surcharge, Aramex&apos;s ESS): ₹ per chargeable kg, at least the minimum. A region without countries covers every other country. Leave empty if this courier has none.</p>
+            {regions.length > 0 && (
+              <div aria-hidden className="grid grid-cols-[minmax(0,1fr)_110px_110px_32px] gap-2 px-[13px] text-[13px] font-medium text-nav">
+                <span>Region</span>
+                <span>₹ per kg</span>
+                <span>Minimum ₹</span>
+              </div>
+            )}
+            {regions.map((r, i) => {
+              const elsewhere = new Set(regions.flatMap((x) => (x.key === r.key ? [] : x.countries)));
+              const typed = (countrySearch[r.key] ?? "").trim().toLowerCase();
+              const options = (countries.data ?? []).filter((c) => !r.countries.includes(c) && !elsewhere.has(c) && c.toLowerCase().includes(typed));
+              const name = r.name.trim() || `Region ${i + 1}`;
+              const rowErrors = Object.entries(errors).filter(([k]) => k.startsWith(`surcharges.${i}.`));
+              return (
+                <div key={r.key} className="flex flex-col gap-2 rounded-[12px] border border-stroke2 p-3">
+                  <div className="grid grid-cols-[minmax(0,1fr)_110px_110px_auto] items-center gap-2">
+                    <TextInput value={r.name} onChange={(e) => setRegion(r.key, { name: e.target.value })} placeholder="Region, e.g. Europe" aria-label={`Region ${i + 1} name`} aria-invalid={!!errors[`surcharges.${i}.name`] || undefined} />
+                    <TextInput value={r.perKg} onChange={(e) => setRegion(r.key, { perKg: e.target.value })} inputMode="decimal" placeholder="₹ per kg" aria-label={`${name} ₹ per kg`} aria-invalid={!!errors[`surcharges.${i}.perKg`] || undefined} />
+                    <TextInput value={r.minCharge} onChange={(e) => setRegion(r.key, { minCharge: e.target.value })} inputMode="decimal" placeholder="Minimum ₹" aria-label={`${name} minimum ₹`} aria-invalid={!!errors[`surcharges.${i}.minCharge`] || undefined} />
+                    <IconButton icon="delete" label={`Remove ${name}`} onClick={() => setRegions((list) => list.filter((x) => x.key !== r.key))} />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {r.countries.length === 0 && <span className="text-[13px] text-nav">Every other country</span>}
+                    {r.countries.map((c) => (
+                      <span key={c} className="flex h-7 items-center gap-0.5 rounded-full border border-stroke2 bg-bg5 pr-1 pl-2.5 text-[13px] text-black">
+                        {c}
+                        <button suppressHydrationWarning type="button" aria-label={`Remove ${c} from ${name}`} onClick={() => setRegion(r.key, { countries: r.countries.filter((x) => x !== c) })} className="grid size-5 cursor-pointer place-items-center rounded-full text-nav hover:bg-[rgb(71_215_251/0.2)] focus-visible:outline-2 focus-visible:outline-focus">
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                    <div className="w-[210px]">
+                      <SelectField value="" options={options} onChange={(c) => setRegion(r.key, { countries: [...r.countries, c] })} placeholder="+ Add a country" search={countrySearch[r.key] ?? ""} onSearch={(q) => setCountrySearch((s) => ({ ...s, [r.key]: q }))} />
+                    </div>
+                  </div>
+                  {rowErrors.map(([k, m]) => (
+                    <p key={k} role="alert" className="text-[13px] text-danger">{m}</p>
+                  ))}
+                </div>
+              );
+            })}
+            <button suppressHydrationWarning type="button" onClick={() => setRegions((list) => [...list, region()])} className="w-fit cursor-pointer text-[14px] font-semibold text-link">
+              + Add region
+            </button>
           </fieldset>
         )}
         {editing?.what === "account" && (

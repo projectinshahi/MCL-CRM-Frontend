@@ -5,15 +5,18 @@ import type { Cell } from "./operations";
 export type Account = { id: string; name: string; note: string | null; active: boolean; rateCards?: number };
 export type Step = { upToKg: number | null; stepKg: number };
 export type WeightRule = { id: string; service: string; useVolumetric: boolean; divisor: number | null; minChargeableKg: string | null; steps: Step[]; updatedAt: string };
-// The rate types: each has its own rate cards, and each courier its own ESS (₹), FSC (%) and GST (%) for it
+// The rate types: each has its own rate cards, and each courier its own margin (%), ESS (₹), FSC (%) and GST (%) for it
 export type RateType = "b2b" | "dc" | "co_courier";
 export const RATE_TYPES: { value: RateType; label: string }[] = [
   { value: "b2b", label: "B2B" },
   { value: "dc", label: "DC" },
   { value: "co_courier", label: "Co-Courier" },
 ];
-export type Pricing = { rateType: RateType; ess: string; fscPercent: string; gstPercent: string };
-export type Courier = { id: string; name: string; active: boolean; rateCards: number; accounts: Account[]; weightRules: WeightRule[]; pricing: Pricing[] };
+export type Pricing = { rateType: RateType; marginPercent: string; ess: string; fscPercent: string; gstPercent: string };
+// A courier's surcharge by destination country on its international rates (FedEx demand surcharge, Aramex ESS):
+// ₹ per chargeable kg, at least the minimum. No countries: every country not in another region.
+export type Surcharge = { name: string; countries: string[]; perKg: string; minCharge: string };
+export type Courier = { id: string; name: string; active: boolean; rateCards: number; accounts: Account[]; weightRules: WeightRule[]; pricing: Pricing[]; surcharges: Surcharge[] };
 
 export type Scope = "domestic" | "international";
 export type Contents = "any" | "document" | "non_document";
@@ -130,7 +133,7 @@ export function slabText(s: Slab | null | undefined): string {
 // ---------- the calculator ----------
 
 export type CalcOptions = { couriers: { id: string; name: string; general: boolean; rateTypes: RateType[]; accounts: { id: string; name: string }[] }[]; origins: string[]; scopes: Scope[] };
-// Only the price (base + ESS + FSC), GST and total: the API never sends base, ESS or FSC
+// Only the price (rate + ESS + surcharge + FSC), GST and total: the API never sends base, margin, ESS, surcharge or FSC
 export type Quote = {
   rateType: RateType;
   card: { id: string; name: string; service: string; contents: Contents; scope: Scope; origin: string; currency: string; effectiveFrom: string; effectiveTo: string | null; file: string | null };
@@ -140,6 +143,7 @@ export type Quote = {
   zoneFound: string;
   weight: { actualKg: string; volumetricKg: string | null; chargeableKg: string; notes: string[] };
   weightRule: { service: string; divisor: number | null; useVolumetric: boolean; minChargeableKg: string | null; steps: Step[] } | null;
+  surchargeRegion: string | null; // the courier's surcharge region the destination is in (its amount isn't sent)
   price: string;
   gstPercent: string;
   gst: string;

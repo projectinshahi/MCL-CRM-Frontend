@@ -122,7 +122,7 @@ export default function ReportPage() {
       />
 
       {/* The figures and breakdowns cover the report's filters and search (all pages) */}
-      {breakdown.error && <LoadFailed what="the breakdown" onRetry={breakdown.reload} />}
+      {breakdown.error && <LoadFailed what="breakdown" onRetry={breakdown.reload} />}
       {kind === "leads" && (
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -193,7 +193,7 @@ function LeadRows({ list, filtered }: Rows<Lead>) {
         {LEAD_COLS.map(([l, w]) => <p key={l} className={head} style={col(w)}>{l}</p>)}
       </div>
       {!list.data && !list.error && <SkeletonRows columns={LEAD_COLS.map(([, w]) => w)} grow />}
-      {!list.data && list.error && <LoadFailed what="the records" onRetry={list.reload} />}
+      {!list.data && list.error && <LoadFailed what="records" onRetry={list.reload} />}
       {list.data?.items.length === 0 && none(filtered)}
       {list.data?.items.map((l) => (
         <div key={l.id} className="flex items-center border-b border-stroke2 py-2.5">
@@ -222,7 +222,7 @@ function CustomerRows({ list, filtered }: Rows<Customer>) {
         {CUSTOMER_COLS.map(([l, w]) => <p key={l} className={head} style={col(w)}>{l}</p>)}
       </div>
       {!list.data && !list.error && <SkeletonRows columns={CUSTOMER_COLS.map(([, w]) => w)} grow />}
-      {!list.data && list.error && <LoadFailed what="the records" onRetry={list.reload} />}
+      {!list.data && list.error && <LoadFailed what="records" onRetry={list.reload} />}
       {list.data?.items.length === 0 && none(filtered)}
       {list.data?.items.map((c) => (
         <div key={c.id} className="flex items-center border-b border-stroke2 py-2.5">
@@ -249,7 +249,7 @@ function FollowUpRows({ list, filtered }: Rows<FollowUp>) {
         {FOLLOW_UP_COLS.map(([l, w]) => <p key={l} className={head} style={col(w)}>{l}</p>)}
       </div>
       {!list.data && !list.error && <SkeletonRows columns={FOLLOW_UP_COLS.map(([, w]) => w)} grow />}
-      {!list.data && list.error && <LoadFailed what="the records" onRetry={list.reload} />}
+      {!list.data && list.error && <LoadFailed what="records" onRetry={list.reload} />}
       {list.data?.items.length === 0 && none(filtered)}
       {list.data?.items.map((f) => (
         <div key={f.id} className="flex items-center border-b border-stroke2 py-2.5">

@@ -5,15 +5,15 @@ import { useState, type ReactNode } from "react";
 import { useMe } from "@/components/Shell";
 import { useToast } from "@/components/feedback";
 import { Icon } from "@/components/Icon";
-import { QuoteCalculator } from "@/components/rates/QuoteCalculator";
 import { SkeletonLines } from "@/components/skeletons";
 import { IconButton, LoadFailed, PageHeader, SelectField, Spinner } from "@/components/ui";
 import { api, day, useApi, useDebounced } from "@/lib/api";
 import { label as labelOf, money, RATE_TYPES, type CalcOptions, type Quote, type QuoteResult, type RateType } from "@/lib/rates";
 
 // The Rate Calculator: prices a shipment from the rate cards administrators upload in Settings → Courier Rate
-// Management, for the rate type chosen (B2B, DC or Co-Courier), with each courier's ESS, FSC and GST for it. It shows
-// only the price (base + ESS + FSC), GST and total. Nothing here is a price of its own: with no matching card, it says so.
+// Management, for the rate type chosen (B2B, DC or Co-Courier), with each courier's margin, ESS, surcharge by destination
+// (FedEx demand surcharge, Aramex ESS), FSC and GST for it. It shows only the price, GST and total. Nothing here is a
+// price of its own: with no matching card, it says so.
 
 type Doc = "DOX" | "NDOX";
 const DOCS: Doc[] = ["DOX", "NDOX"];
@@ -37,7 +37,6 @@ function Row({ k, children, strong = false }: { k: ReactNode; children: ReactNod
 export default function CalculatorPage() {
   const options = useApi<CalcOptions>("/calculator/options");
   const canManage = !!useMe()?.permissions.includes("settings");
-  const [view, setView] = useState<"quote" | "cards">("quote");
   const toast = useToast();
   const [rateType, setRateType] = useState<RateType>("b2b");
   const [courierId, setCourierId] = useState("");
@@ -90,23 +89,10 @@ export default function CalculatorPage() {
 
   return (
     <div className="flex flex-col gap-4 p-4 sm:p-6">
-      <PageHeader title="Rate Calculator" subtitle={view === "quote" ? "FedEx vs Aramex, as the rate calculator workbook prices them" : "Prices from the courier rate cards in Settings → Courier Rate Management"} />
-      {/* Two calculators: the client's FedEx vs Aramex quote (its workbook) and the rate cards uploaded in Settings */}
-      <div role="tablist" aria-label="Calculators" className="flex w-fit gap-1 rounded-[12px] border border-stroke2 bg-bg5 p-[3px]">
-        {([["quote", "FedEx vs Aramex"], ["cards", "Rate cards"]] as const).map(([k, l]) => (
-          <button suppressHydrationWarning key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)} className={`h-9 cursor-pointer rounded-[9px] px-4 text-[14px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${view === k ? "bg-button text-white" : "text-black hover:bg-[rgb(71_215_251/0.2)]"}`}>
-            {l}
-          </button>
-        ))}
-      </div>
-
-      {view === "quote" ? (
-        <QuoteCalculator canManage={canManage} />
-      ) : (
-        <>
+      <PageHeader title="Rate Calculator" subtitle="Prices from the courier rate cards in Settings → Courier Rate Management" />
       <section className={section}>
         {!options.data && !options.error && <SkeletonLines rows={2} />}
-        {!options.data && options.error && <LoadFailed what="the couriers" onRetry={options.reload} />}
+        {!options.data && options.error && <LoadFailed what="couriers" onRetry={options.reload} />}
         {options.data && options.data.couriers.length === 0 && (
           <p className="rounded-[12px] border border-warn/40 bg-warn/10 px-3.5 py-2.5 text-[14px] text-black">
             No courier rates are in force yet.{" "}
@@ -285,6 +271,7 @@ export default function CalculatorPage() {
                 <Row k="Zone">
                   {quote.zone} <span className="text-[13px] text-nav">({quote.zoneFound})</span>
                 </Row>
+                {quote.surchargeRegion && <Row k="Surcharge region">{quote.surchargeRegion}</Row>}
                 <Row k="Price">{money(quote.price, quote.card.currency)}</Row>
                 <Row k={`GST (${Number(quote.gstPercent)}%)`}>{money(quote.gst, quote.card.currency)}</Row>
                 <Row k="Total Amount" strong>{money(quote.total, quote.card.currency)}</Row>
@@ -325,8 +312,6 @@ export default function CalculatorPage() {
           </ul>
           <p className="text-[12px] text-muted">Kept on this page only, until it is closed.</p>
         </section>
-      )}
-        </>
       )}
     </div>
   );
