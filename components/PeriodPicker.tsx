@@ -19,15 +19,66 @@ function moveFocus(e: React.KeyboardEvent<HTMLElement>) {
   items[(to + items.length) % items.length]?.focus();
 }
 
+type Range = { from: string; to: string };
+
+/** A custom range of days, both included, up to today (Apply / Cancel); opens on `initial`, or empty. */
+export function RangeDialog({ open, initial, onClose, onApply }: { open: boolean; initial?: Range; onClose: () => void; onApply: (r: Range) => void }) {
+  return (
+    <Modal open={open} onClose={onClose} title="Custom date range" className="w-[460px] gap-4!">
+      {/* Mounted only while open (Modal renders nothing closed), so each opening starts afresh */}
+      <RangeFields initial={initial} onCancel={onClose} onApply={onApply} />
+    </Modal>
+  );
+}
+
+function RangeFields({ initial, onCancel, onApply }: { initial?: Range; onCancel: () => void; onApply: (r: Range) => void }) {
+  const [from, setFrom] = useState(initial?.from ?? "");
+  const [to, setTo] = useState(initial?.to ?? "");
+  const [problem, setProblem] = useState<ReturnType<typeof rangeProblem>>(null);
+  const today = todayIST();
+  const apply = () => {
+    const wrong = rangeProblem(from, to, today);
+    if (wrong) return setProblem(wrong);
+    onApply({ from, to });
+  };
+  return (
+    <>
+      <p className="text-[13px] text-nav">The lead figures cover the leads created from the start date to the end date, both included.</p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Start date" required error={problem?.field === "from" ? problem.message : undefined}>
+          <DateField
+            value={from}
+            max={to || today}
+            invalid={problem?.field === "from"}
+            onChange={(v) => {
+              setFrom(v);
+              setProblem(null);
+            }}
+          />
+        </Field>
+        <Field label="End date" required error={problem?.field === "to" ? problem.message : undefined}>
+          <DateField
+            value={to}
+            min={from || undefined}
+            max={today}
+            invalid={problem?.field === "to"}
+            onChange={(v) => {
+              setTo(v);
+              setProblem(null);
+            }}
+          />
+        </Field>
+      </div>
+      <ModalActions onCancel={onCancel} onDone={apply} doneLabel="Apply" />
+    </>
+  );
+}
+
 /** The dashboard's period: a menu of presets, and a dialog for a custom range of days (Apply / Cancel). */
 export function PeriodPicker({ value, onChange }: { value: Period; onChange: (p: Period) => void }) {
   const button = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState(false);
   const [custom, setCustom] = useState(false);
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [problem, setProblem] = useState<ReturnType<typeof rangeProblem>>(null);
-  const today = todayIST();
   const isCustom = value !== null && "from" in value;
   const pick = (p: Period) => {
     setMenu(false);
@@ -35,16 +86,7 @@ export function PeriodPicker({ value, onChange }: { value: Period; onChange: (p:
   };
   const openCustom = () => {
     setMenu(false);
-    setFrom(isCustom ? value.from : "");
-    setTo(isCustom ? value.to : "");
-    setProblem(null);
     setCustom(true);
-  };
-  const apply = () => {
-    const wrong = rangeProblem(from, to, today);
-    if (wrong) return setProblem(wrong);
-    setCustom(false);
-    pick({ from, to });
   };
   const item = (label: string, on: boolean, onClick: () => void) => (
     <button suppressHydrationWarning key={label} type="button" role="menuitemradio" aria-checked={on} data-autofocus={on || undefined} onClick={onClick} className={`${row} ${on ? "font-semibold text-selected" : ""}`}>
@@ -63,35 +105,15 @@ export function PeriodPicker({ value, onChange }: { value: Period; onChange: (p:
           {item("Custom range…", isCustom, openCustom)}
         </div>
       </Popover>
-      <Modal open={custom} onClose={() => setCustom(false)} title="Custom date range" className="w-[460px] gap-4!">
-        <p className="text-[13px] text-nav">The lead figures cover the leads created from the start date to the end date, both included.</p>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Start date" required error={problem?.field === "from" ? problem.message : undefined}>
-            <DateField
-              value={from}
-              max={to || today}
-              invalid={problem?.field === "from"}
-              onChange={(v) => {
-                setFrom(v);
-                setProblem(null);
-              }}
-            />
-          </Field>
-          <Field label="End date" required error={problem?.field === "to" ? problem.message : undefined}>
-            <DateField
-              value={to}
-              min={from || undefined}
-              max={today}
-              invalid={problem?.field === "to"}
-              onChange={(v) => {
-                setTo(v);
-                setProblem(null);
-              }}
-            />
-          </Field>
-        </div>
-        <ModalActions onCancel={() => setCustom(false)} onDone={apply} doneLabel="Apply" />
-      </Modal>
+      <RangeDialog
+        open={custom}
+        initial={isCustom ? value : undefined}
+        onClose={() => setCustom(false)}
+        onApply={(r) => {
+          setCustom(false);
+          pick(r);
+        }}
+      />
     </div>
   );
 }

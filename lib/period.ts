@@ -36,3 +36,28 @@ export function daysLabel(from: string, to: string) {
 }
 
 export const periodLabel = (p: Period) => (p === null ? "All time" : "days" in p ? `Last ${p.days} days` : daysLabel(p.from, p.to));
+
+// The Leads month filter: one month of a year, a whole year (month null), a custom range of days (both included), or
+// all time (null). Leads belong to the day they were created on, India time.
+export type LeadMonth = { year: number; month: number | null } | { from: string; to: string } | null; // month: 1–12
+export const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** The India days a month filter covers, both included, as the API's from / to: 1 Dec → 31 Dec (to 1 Jan, exclusive). */
+export function monthDays(p: LeadMonth): { from: string; to: string } | undefined {
+  if (!p) return undefined;
+  if ("from" in p) return { from: p.from, to: p.to };
+  if (p.month === null) return { from: `${p.year}-01-01`, to: `${p.year}-12-31` };
+  const mm = String(p.month).padStart(2, "0");
+  const last = new Date(Date.UTC(p.year, p.month, 0)).getUTCDate(); // day 0 of the next month: this month's last day
+  return { from: `${p.year}-${mm}-01`, to: `${p.year}-${mm}-${last}` };
+}
+
+/** "All time", "2026", "Dec 2026" (long: "December 2026"), "15 Oct – 20 Nov 2026" */
+export const monthLabel = (p: LeadMonth, long = false) =>
+  p === null ? "All time" : "from" in p ? daysLabel(p.from, p.to) : p.month === null ? String(p.year) : `${(long ? MONTH_NAMES : MONTHS)[p.month - 1]} ${p.year}`;
+
+/** After "Leads created": "in December 2026", "in 2026", "on 2 Nov 2026", "15 Oct – 20 Nov 2026" */
+export const createdIn = (p: NonNullable<LeadMonth>) => ("from" in p ? (p.from === p.to ? "on " : "") : "in ") + monthLabel(p, true);
+
+/** The calendar months a range of days touches: 15 Jan – 3 Mar → 3. */
+export const monthsIn = (from: string, to: string) => (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7)) + 1;

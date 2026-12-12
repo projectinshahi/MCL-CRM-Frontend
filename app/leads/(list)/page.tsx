@@ -55,7 +55,7 @@ export default function LeadsTablePage() {
 
           {!leads.data && !leads.error && <SkeletonRows columns={["flex", 96, 112, 80, 100, 120, 110, 64, 96, 120, 88, 88]} />}
           {!leads.data && leads.error && <LoadFailed what="leads" onRetry={leads.reload} />}
-          {leads.data?.items.length === 0 && leads.data.page === page && <EmptyState>{query.q || query.sourceId || query.priority ? "No leads match your search or filters." : "No leads yet. Use Add Lead to create the first one."}</EmptyState>}
+          {leads.data?.items.length === 0 && leads.data.page === page && <EmptyState>{query.q || query.sourceId || query.priority || query.from ? "No leads match your search, filters or dates." : "No leads yet. Use Add Lead to create the first one."}</EmptyState>}
           {leads.data?.items.map((r) => (
             <div key={r.id} className="flex items-center border-b border-stroke2 py-2.5">
               <p className={`${cell} sticky left-0 z-[1] flex min-w-[160px] flex-1 items-center self-stretch bg-primary pr-4 sm:min-w-[200px]`}>

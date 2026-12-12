@@ -117,6 +117,17 @@ export default function LeadDetailPage() {
                 <StageBadge status={c.status} width={80} />
               </div>
               <div className="flex flex-col gap-4">
+                {/* Dates, then sales, first (client's request, Dec 2026): when the lead came in and what it is worth */}
+                <div className="grid gap-4 sm:grid-cols-3 sm:gap-x-4">
+                  <Info label="Created Date">{day(c.createdAt)}</Info>
+                  <Info label="Last Update">{day(c.updatedAt)}</Info>
+                  <Info label="Converted Date">{c.convertedAt && day(c.convertedAt)}</Info>
+                </div>
+                <div className="grid gap-4 border-b border-stroke2 pb-4 sm:grid-cols-3 sm:gap-x-4">
+                  <Info label="Value">{inr(c.expectedValue)}</Info>
+                  <Info label="Rate">{inr(c.rate)}</Info>
+                  <Info label="Quantity">{c.quantity}</Info>
+                </div>
                 <div className="grid gap-4 sm:grid-cols-3 sm:gap-x-4">
                   <Info label="Source">{c.source?.name}</Info>
                   <Info label="Owner">{c.owner?.name}</Info>
@@ -124,15 +135,10 @@ export default function LeadDetailPage() {
                 </div>
                 <div className="grid gap-4 sm:grid-cols-3 sm:gap-x-4">
                   <Info label="Priority">{cap(c.priority)}</Info>
-                  <Info label="Value">{inr(c.expectedValue)}</Info>
+                  <Info label="Customer Type">{typeLabel(c.customerType)}</Info>
                   <Info label="District">{c.district}</Info>
                 </div>
-                <div className="grid gap-4 sm:grid-cols-3 sm:gap-x-4">
-                  <Info label="Customer Type">{typeLabel(c.customerType)}</Info>
-                  <Info label="Rate">{inr(c.rate)}</Info>
-                </div>
                 <div className="grid gap-4 border-b border-stroke2 pb-4 sm:grid-cols-3 sm:gap-x-4">
-                  <Info label="Created Date">{day(c.createdAt)}</Info>
                   <Info label="Customer">
                     {!c.customer
                       ? "Not converted"
@@ -141,9 +147,7 @@ export default function LeadDetailPage() {
                         : seesCustomers
                           ? <Link href={`/customers/${c.customer.id}`} className="text-link hover:underline">{c.customer.name} ({c.customer.code})</Link>
                           : c.customer.name}
-                    {c.convertedAt && <span className="block text-[12px] text-nav opacity-70">Converted {day(c.convertedAt)}</span>}
                   </Info>
-                  <Info label="Last Update">{day(c.updatedAt)}</Info>
                 </div>
               </div>
               <Info label="Description">{c.description}</Info>
@@ -152,10 +156,10 @@ export default function LeadDetailPage() {
             {/* Edited with the lead (Edit → Logistic - Specific Fields) */}
             <section className={card}>
               <h2 className={`${title} border-b border-stroke2 pb-4`}>Product &amp; Shipment</h2>
-              <div className="grid gap-4 sm:grid-cols-4 sm:gap-x-4">
+              {/* Quantity is with the sales figures at the top */}
+              <div className="grid gap-4 sm:grid-cols-3 sm:gap-x-4">
                 <Info label="Destination">{c.shipment.destinationCountry}</Info>
                 <Info label="Service">{c.service?.name}</Info>
-                <Info label="Quantity">{c.quantity}</Info>
                 <Info label="Dimensions (L × W × H)">{dimensionsText(c.dimensions)}</Info>
               </div>
             </section>
