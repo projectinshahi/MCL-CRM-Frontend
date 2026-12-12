@@ -58,7 +58,7 @@ export function QuoteCalculator({ canManage }: { canManage: boolean }) {
     }
   };
 
-  if (!book.data) return <section className={section}>{book.error ? <LoadFailed what="the FedEx and Aramex rates" onRetry={book.reload} /> : <SkeletonLines rows={3} />}</section>;
+  if (!book.data) return <section className={section}>{book.error ? <LoadFailed what="FedEx and Aramex rates" onRetry={book.reload} /> : <SkeletonLines rows={3} />}</section>;
   if (!book.data.version)
     return (
       <p role="status" className="rounded-[12px] border border-warn/40 bg-warn/10 px-3.5 py-2.5 text-[14px] text-black">
