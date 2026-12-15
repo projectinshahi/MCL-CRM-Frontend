@@ -38,7 +38,6 @@ export default function RateCardsPage() {
     });
   return (
     <RatesFrame
-      sub={0}
       action={
         <button suppressHydrationWarning type="button" onClick={() => setCreating(true)} className={primary}>
           + New Rate Card

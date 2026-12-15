@@ -10,11 +10,16 @@ import { card, checkbox, h2, primary, secondary } from "./RatesFrame";
 
 // A rate card's country groups, each saved on its own (POST / PUT / DELETE /rate-cards/:id/groups): its name, its
 // countries (or Rest of World), its surcharge and its weight-slab freight prices. The calculator prices a destination
-// from its country's group. The API checks each group (each country in one group, slabs that don't overlap); its
-// messages are shown on the field they are about.
+// from its country's group. Several groups can be open at once (new ones and edits), each saved by its own button or all
+// together; a country picked in one isn't offered in the others. The API checks each group (each country in one group,
+// slabs that don't overlap); its messages are shown on the field they are about.
 
 type SlabForm = { key: number; kind: Kind; fromKg: string; toKg: string; unitKg: string; price: string };
 type GroupForm = { name: string; restOfWorld: boolean; countries: string[]; perKg: string; minCharge: string; slabs: SlabForm[] };
+/** An open group: a new one (n: its number among the open new ones) or a saved one being edited, with its unsaved form. */
+type Draft = { key: string; n: number; group?: CountryGroup; f: GroupForm; errors: Record<string, string>; saving: boolean };
+/** A group whose prices can be copied: a saved one, or another open new one. */
+type Source = { value: string; label: string; name: string; take: () => SlabForm[] };
 
 const KINDS: { value: Kind; label: string }[] = [
   { value: "flat", label: "Flat" },
@@ -49,6 +54,14 @@ const bodyOf = (f: GroupForm) => ({
         : { kind: s.kind, unitKg: s.unitKg.trim(), price: s.price.trim() },
   ),
 });
+/** What is checked before sending (the API checks the rest). */
+function missing(f: GroupForm) {
+  const e: Record<string, string> = {};
+  if (!f.name.trim()) e.name = "Name the group.";
+  if (!f.restOfWorld && !f.countries.length) e.countries = "Add its countries, or tick Rest of World.";
+  if (!f.slabs.length) e.slabs = "Add a weight slab.";
+  return e;
+}
 /** Where a flat slab starts (the next lighter flat slab, else 0) or an "each further" slab (the heaviest flat slab). */
 function startOf(s: SlabForm, slabs: SlabForm[]) {
   const flats = slabs.flatMap((x) => (x.kind === "flat" && Number(x.toKg) > 0 ? [Number(x.toKg)] : []));
@@ -68,61 +81,137 @@ function surchargeText(g: { perKg: string; minCharge: string }) {
 }
 
 export function CountryGroups({ cardId, groups, onSaved }: { cardId: string; groups: CountryGroup[]; onSaved: () => void }) {
-  const [editing, setEditing] = useState<string | null>(null); // a group's id, or "new"
-  const close = () => (setEditing(null), onSaved());
-  const { remove, removing } = useRemove(close);
-  const editor = (group?: CountryGroup) => (
-    <GroupEditor
-      key={group?.id ?? "new"}
-      cardId={cardId}
-      group={group}
-      others={groups.filter((o) => o.id !== group?.id)}
-      onSaved={close}
-      onCancel={() => setEditing(null)}
-      deleting={!!group && removing === group.id}
-      onDelete={
-        group &&
-        (() =>
-          remove(group.id, {
-            path: `/rate-cards/${cardId}/groups/${group.id}`,
-            title: "Delete country group?",
-            message: (
-              <>
-                <b className="text-black">{group.name}</b> and its {plural(group.slabs.length, "price")} will be deleted.{" "}
-                {group.restOfWorld ? "Countries in no other group aren't quoted on this card any more." : `${group.countries.length === 1 ? "Its country isn't" : `Its ${group.countries.length} countries aren't`} quoted on this card any more, unless it has a Rest of World group.`}
-              </>
-            ),
-            confirmLabel: "Delete",
-            success: "Country group deleted",
-            successDetail: group.name,
-            failTitle: "Couldn't delete the country group",
-          }))
+  const toast = useToast();
+  const countries = useApi<string[]>("/settings/countries", undefined, 0, { keep: true }).data ?? [];
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [savingAll, setSavingAll] = useState(false);
+  const { remove, removing } = useRemove(onSaved);
+  // A saved group deleted meanwhile has no editor any more
+  const open = drafts.filter((d) => !d.group || groups.some((g) => g.id === d.group!.id));
+  const patch = (key: string, change: (d: Draft) => Partial<Draft>) => setDrafts((ds) => ds.map((d) => (d.key === key ? { ...d, ...change(d) } : d)));
+  const close = (key: string) => setDrafts((ds) => ds.filter((d) => d.key !== key));
+  const edit = (group?: CountryGroup) =>
+    setDrafts((ds) =>
+      group && ds.some((d) => d.key === group.id) ? ds : [...ds, { key: group?.id ?? `new-${++seq}`, n: group ? 0 : Math.max(0, ...ds.filter((d) => !d.group).map((d) => d.n)) + 1, group, f: formOf(group), errors: {}, saving: false }],
+    );
+
+  /** Sends one open group; true once saved (its editor closes). Its problems are shown on its fields. */
+  const save = async (d: Draft, quiet = false) => {
+    const e = missing(d.f);
+    if (Object.keys(e).length) {
+      patch(d.key, () => ({ errors: e }));
+      return false;
+    }
+    patch(d.key, () => ({ saving: true, errors: {} }));
+    try {
+      const saved = await api<CountryGroup>(`/rate-cards/${cardId}/groups${d.group ? `/${d.group.id}` : ""}`, { method: d.group ? "PUT" : "POST", body: bodyOf(d.f) });
+      close(d.key);
+      if (!quiet) {
+        toast.success("Country group saved", `${saved.name}: ${plural(saved.slabs.length, "price")}`);
+        onSaved();
       }
-    />
-  );
+      return true;
+    } catch (err) {
+      const fe = fieldErrors(err);
+      patch(d.key, () => ({ saving: false, errors: fe }));
+      if (!Object.keys(fe).length) toast.apiError(err, `Couldn't save ${d.f.name.trim() || "the country group"}`);
+      return false;
+    }
+  };
+  /** Every open group, one after another (each is checked against those saved before it); those that fail stay open. */
+  const saveAll = async () => {
+    if (savingAll) return;
+    setSavingAll(true);
+    let saved = 0;
+    for (const d of open) if (await save(d, true)) saved++;
+    setSavingAll(false);
+    if (saved) onSaved();
+    const left = open.length - saved;
+    if (!left) toast.success(`${plural(saved, "country group")} saved`);
+    else toast.warning(saved ? `${plural(saved, "country group")} saved, ${left} not` : "No country group saved", `${left === 1 ? "The one still open shows" : `The ${left} still open show`} what to fix.`);
+  };
+
+  const editor = (d: Draft) => {
+    const g = d.group;
+    const others = open.filter((o) => o.key !== d.key);
+    const saved = groups.filter((g) => g.id !== d.group?.id);
+    const restSaved = saved.find((g) => g.restOfWorld);
+    const restOpen = others.find((o) => o.f.restOfWorld);
+    const sources: Source[] = [
+      ...saved.filter((g) => g.slabs.length).map((g) => ({ value: g.id, label: `${g.name} (${plural(g.slabs.length, "slab")})`, name: g.name, take: () => slabForms(g.slabs) })),
+      ...others
+        .filter((o) => !o.group && o.f.slabs.some((s) => s.price.trim()))
+        .map((o) => {
+          const name = o.f.name.trim() || `New country group${o.n > 1 ? ` ${o.n}` : ""}`;
+          return { value: o.key, label: `${name}, not saved yet (${plural(o.f.slabs.length, "slab")})`, name, take: () => o.f.slabs.map((s) => ({ ...s, key: ++seq })) };
+        }),
+    ];
+    return (
+      <GroupEditor
+        key={d.key}
+        draft={d}
+        title={d.group ? `Edit ${d.group.name}` : `New country group${d.n > 1 ? ` ${d.n}` : ""}`}
+        countries={countries}
+        taken={new Set([...saved.flatMap((g) => g.countries), ...others.flatMap((o) => (o.f.restOfWorld ? [] : o.f.countries))])}
+        rest={restSaved ? `“${restSaved.name}” is Rest of World` : restOpen ? `${restOpen.f.name.trim() ? `“${restOpen.f.name.trim()}”` : "Another open group"} is Rest of World` : undefined}
+        sources={sources}
+        busy={savingAll}
+        onChange={(change) => patch(d.key, (x) => ({ f: change(x.f) }))}
+        onSave={() => save(d)}
+        onCancel={() => close(d.key)}
+        deleting={!!d.group && removing === d.group.id}
+        onDelete={
+          g &&
+          (() =>
+            remove(g.id, {
+              path: `/rate-cards/${cardId}/groups/${g.id}`,
+              title: "Delete country group?",
+              message: (
+                <>
+                  <b className="text-black">{g.name}</b> and its {plural(g.slabs.length, "price")} will be deleted.{" "}
+                  {g.restOfWorld ? "Countries in no other group aren't quoted on this card any more." : `${g.countries.length === 1 ? "Its country isn't" : `Its ${g.countries.length} countries aren't`} quoted on this card any more, unless it has a Rest of World group.`}
+                </>
+              ),
+              confirmLabel: "Delete",
+              success: "Country group deleted",
+              successDetail: g.name,
+              failTitle: "Couldn't delete the country group",
+            }))
+        }
+      />
+    );
+  };
   return (
     <section className={card}>
       <div className="flex flex-col gap-0.5">
         <h2 className={h2}>Country groups &amp; rates</h2>
         <p className="text-[14px] text-nav">
-          Each group has its countries (or Rest of World: every country not in another group), its surcharge (₹ per chargeable kg, at least the minimum; empty for none) and its freight prices by weight (₹, before the surcharge, FSC and GST). The calculator prices a destination from its country&apos;s group.
+          Each group has its countries (or Rest of World: every country not in another group), its surcharge (₹ per chargeable kg, at least the minimum; empty for none) and its freight prices by weight (₹, before the surcharge, FSC and GST). The calculator prices a destination from its country&apos;s group. Several groups can be open at once: save each, or all together.
         </p>
       </div>
-      {groups.length === 0 && editing !== "new" && <EmptyState>No country groups yet: the calculator doesn&apos;t use this card until it has one.</EmptyState>}
-      {groups.map((g) => (editing === g.id ? editor(g) : <GroupRow key={g.id} group={g} onEdit={editing ? undefined : () => setEditing(g.id)} />))}
-      {editing === "new" ? (
-        editor()
-      ) : (
-        <button suppressHydrationWarning type="button" disabled={!!editing} onClick={() => setEditing("new")} className="w-fit cursor-pointer text-[14px] font-semibold text-link disabled:cursor-not-allowed disabled:opacity-50">
+      {groups.length === 0 && open.length === 0 && <EmptyState>No country groups yet: the calculator doesn&apos;t use this card until it has one.</EmptyState>}
+      {groups.map((g) => {
+        const d = open.find((x) => x.key === g.id);
+        return d ? editor(d) : <GroupRow key={g.id} group={g} onEdit={() => edit(g)} />;
+      })}
+      {open.filter((d) => !d.group).map(editor)}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <button suppressHydrationWarning type="button" disabled={savingAll} onClick={() => edit()} className="w-fit cursor-pointer text-[14px] font-semibold text-link disabled:cursor-not-allowed disabled:opacity-50">
           + Add country group
         </button>
-      )}
+        {open.length > 1 && (
+          <button suppressHydrationWarning type="button" onClick={saveAll} disabled={savingAll || open.some((d) => d.saving)} className={primary}>
+            {savingAll && <Spinner />}
+            Save all {open.length} groups
+          </button>
+        )}
+      </div>
     </section>
   );
 }
 
 /** A saved group, folded: its name, countries, surcharge and number of slabs; unfolded, its countries and prices. */
-function GroupRow({ group: g, onEdit }: { group: CountryGroup; onEdit?: () => void }) {
+function GroupRow({ group: g, onEdit }: { group: CountryGroup; onEdit: () => void }) {
   const where = g.restOfWorld ? "Rest of World" : g.countries.length > 3 ? `${g.countries.slice(0, 3).join(", ")} +${g.countries.length - 3} more` : g.countries.join(", ");
   return (
     <div className="relative rounded-[12px] border border-stroke2">
@@ -162,31 +251,48 @@ function GroupRow({ group: g, onEdit }: { group: CountryGroup; onEdit?: () => vo
           </div>
         </div>
       </details>
-      {onEdit && (
-        <button suppressHydrationWarning type="button" aria-label={`Edit ${g.name}`} onClick={onEdit} className={`${secondary} absolute top-3.5 right-3 h-8! px-3!`}>
-          Edit
-        </button>
-      )}
+      <button suppressHydrationWarning type="button" aria-label={`Edit ${g.name}`} onClick={onEdit} className={`${secondary} absolute top-3.5 right-3 h-8! px-3!`}>
+        Edit
+      </button>
     </div>
   );
 }
 
-/** A group being added or edited: saved as a whole (its name, countries, surcharge and slabs together). */
-function GroupEditor({ cardId, group, others, onSaved, onCancel, onDelete, deleting }: { cardId: string; group?: CountryGroup; others: CountryGroup[]; onSaved: () => void; onCancel: () => void; onDelete?: () => void; deleting: boolean }) {
-  const [f, setF] = useState(() => formOf(group));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [saving, setSaving] = useState(false);
+/** An open group (new, or a saved one being edited): saved as a whole (its name, countries, surcharge and slabs together). */
+function GroupEditor({
+  draft,
+  title,
+  countries,
+  taken,
+  rest,
+  sources,
+  busy,
+  onChange,
+  onSave,
+  onCancel,
+  onDelete,
+  deleting,
+}: {
+  draft: Draft;
+  title: string;
+  countries: string[];
+  taken: Set<string>;
+  rest?: string;
+  sources: Source[];
+  busy: boolean;
+  onChange: (change: (f: GroupForm) => GroupForm) => void;
+  onSave: () => void;
+  onCancel: () => void;
+  onDelete?: () => void;
+  deleting: boolean;
+}) {
+  const { f, errors, saving } = draft;
   const [search, setSearch] = useState("");
   const [copied, setCopied] = useState<string | null>(null);
-  const countries = useApi<string[]>("/settings/countries");
-  const toast = useToast();
-  const set = (change: Partial<GroupForm>) => setF((x) => ({ ...x, ...change }));
-  const setSlab = (key: number, change: Partial<SlabForm>) => setF((x) => ({ ...x, slabs: x.slabs.map((s) => (s.key === key ? { ...s, ...change } : s)) }));
-  const taken = new Set(others.flatMap((o) => o.countries));
-  const rest = others.find((o) => o.restOfWorld);
+  const set = (change: Partial<GroupForm>) => onChange((x) => ({ ...x, ...change }));
+  const setSlab = (key: number, change: Partial<SlabForm>) => onChange((x) => ({ ...x, slabs: x.slabs.map((s) => (s.key === key ? { ...s, ...change } : s)) }));
   const typed = search.trim().toLowerCase();
-  const options = (countries.data ?? []).filter((c) => !f.countries.includes(c) && !taken.has(c) && c.toLowerCase().includes(typed));
-  const sources = others.filter((o) => o.slabs.length);
+  const options = countries.filter((c) => !f.countries.includes(c) && !taken.has(c) && c.toLowerCase().includes(typed));
   const bad = (k: string) => !!errors[k] || undefined;
   const slabMessages = Object.entries(errors).flatMap(([k, m]) => {
     if (k === "slabs") return [m];
@@ -194,31 +300,8 @@ function GroupEditor({ cardId, group, others, onSaved, onCancel, onDelete, delet
     return at ? [`Slab ${Number(at[1]) + 1}: ${m}`] : [];
   });
 
-  const save = async () => {
-    if (saving) return;
-    const body = bodyOf(f);
-    const e: Record<string, string> = {};
-    if (!body.name) e.name = "Name the group.";
-    if (!f.restOfWorld && !f.countries.length) e.countries = "Add its countries, or tick Rest of World.";
-    if (!f.slabs.length) e.slabs = "Add a weight slab.";
-    if (Object.keys(e).length) return setErrors(e);
-    setSaving(true);
-    setErrors({});
-    try {
-      const saved = await api<CountryGroup>(`/rate-cards/${cardId}/groups${group ? `/${group.id}` : ""}`, { method: group ? "PUT" : "POST", body });
-      toast.success("Country group saved", `${saved.name}: ${plural(saved.slabs.length, "price")}`);
-      onSaved();
-    } catch (err) {
-      const fe = fieldErrors(err);
-      if (Object.keys(fe).length) setErrors(fe);
-      else toast.apiError(err, "Couldn't save the country group");
-      setSaving(false);
-    }
-  };
-
   const kgInput = "w-[84px]! px-2.5!";
   const none = <span className="px-2.5 text-nav/60">–</span>;
-  const title = group ? `Edit ${group.name}` : "New country group";
   return (
     <div role="group" aria-label={title} className="flex flex-col gap-4 rounded-[12px] border-2 border-button/50 p-3 sm:p-4">
       <h3 className="text-[15px] font-semibold text-black">{title}</h3>
@@ -240,7 +323,7 @@ function GroupEditor({ cardId, group, others, onSaved, onCancel, onDelete, delet
           <RequiredMark />
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
-          <label className={`mr-2 flex items-center gap-2 text-[14px] text-black ${rest ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`} title={rest ? `“${rest.name}” is Rest of World` : undefined}>
+          <label className={`mr-2 flex items-center gap-2 text-[14px] text-black ${rest ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`} title={rest}>
             <input suppressHydrationWarning type="checkbox" checked={f.restOfWorld} disabled={!!rest} onChange={(e) => set({ restOfWorld: e.target.checked })} className={checkbox} />
             Rest of World
           </label>
@@ -262,7 +345,7 @@ function GroupEditor({ cardId, group, others, onSaved, onCancel, onDelete, delet
             </>
           )}
         </div>
-        {!f.restOfWorld && taken.size > 0 && <span className="text-[13px] text-nav">Countries already in another group aren&apos;t listed: each country is in one group.</span>}
+        {!f.restOfWorld && taken.size > 0 && <span className="text-[13px] text-nav">Countries already in another group (saved or open) aren&apos;t listed: each country is in one group.</span>}
         <FieldError message={errors.countries ?? errors.restOfWorld} />
       </div>
 
@@ -332,14 +415,14 @@ function GroupEditor({ cardId, group, others, onSaved, onCancel, onDelete, delet
             + Add slab
           </button>
           {sources.length > 0 && (
-            <div className="w-[300px] max-w-full">
+            <div className="w-[340px] max-w-full">
               <SelectField
                 value=""
-                options={sources.map((o) => ({ value: o.id, label: `${o.name} (${plural(o.slabs.length, "slab")})` }))}
-                onChange={(id) => {
-                  const from = sources.find((o) => o.id === id);
+                options={sources.map(({ value, label }) => ({ value, label }))}
+                onChange={(v) => {
+                  const from = sources.find((o) => o.value === v);
                   if (!from) return;
-                  set({ slabs: slabForms(from.slabs) });
+                  set({ slabs: from.take() });
                   setCopied(from.name);
                 }}
                 placeholder="Copy prices from another group"
@@ -360,7 +443,7 @@ function GroupEditor({ cardId, group, others, onSaved, onCancel, onDelete, delet
             suppressHydrationWarning
             type="button"
             onClick={onDelete}
-            disabled={deleting}
+            disabled={deleting || busy}
             className="flex h-10 cursor-pointer items-center gap-2 rounded-[12px] border border-danger/50 px-4 text-[14px] font-medium text-danger transition-colors hover:bg-danger/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-wait disabled:opacity-60"
           >
             {deleting && <Spinner />}
@@ -370,10 +453,10 @@ function GroupEditor({ cardId, group, others, onSaved, onCancel, onDelete, delet
           <span />
         )}
         <div className="flex flex-wrap gap-2">
-          <button suppressHydrationWarning type="button" onClick={onCancel} className={secondary}>
+          <button suppressHydrationWarning type="button" onClick={onCancel} disabled={busy} className={secondary}>
             Cancel
           </button>
-          <button suppressHydrationWarning type="button" onClick={save} disabled={saving} className={primary}>
+          <button suppressHydrationWarning type="button" onClick={onSave} disabled={saving || busy} className={primary}>
             {saving && <Spinner />}
             Save group
           </button>

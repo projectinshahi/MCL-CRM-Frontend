@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useToast } from "@/components/feedback";
 import { Field, Modal, ModalActions, SelectField, TextInput } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
-import { FORMULAS, RATE_TYPES, type CardFields, type RateCard } from "@/lib/rates";
+import { FORMULAS, label, RATE_TYPES, type CardFields, type RateCard } from "@/lib/rates";
 import { checkbox } from "./RatesFrame";
 
 /** A new card: B2B, FSC on the rate and surcharge, GST 18 %, used by the calculator once it has prices. */
@@ -43,6 +43,7 @@ export function NewCardDialog({ initial, copyFrom, onClose }: { initial: CardFie
       const saved = await api<RateCard>("/rate-cards", { method: "POST", body: { ...cardBody(form), copyFrom: copyFrom?.id ?? null } });
       toast.success(copyFrom ? "Rate card duplicated" : "Rate card created", saved.name);
       router.push(`/settings/courier-rates/${saved.id}`);
+      onClose(); // else the page left behind (kept for Back) still shows this form, saved and "Creating…"
     } catch (err) {
       const f = fieldErrors(err);
       if (Object.keys(f).length) setErrors(f);
@@ -68,7 +69,6 @@ export function NewCardDialog({ initial, copyFrom, onClose }: { initial: CardFie
 /** A rate card's own fields: its name, rate type, FSC, GST, how FSC is worked out, and whether the calculator uses it. */
 export function CardDetailsForm({ value, onChange, errors }: { value: CardFields; onChange: (v: CardFields) => void; errors: Record<string, string> }) {
   const set = <K extends keyof CardFields>(k: K) => (v: CardFields[K]) => onChange({ ...value, [k]: v });
-  const formula = FORMULAS.find((f) => f.value === value.formulaMode);
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -98,9 +98,37 @@ export function CardDetailsForm({ value, onChange, errors }: { value: CardFields
           </label>
         </div>
       </div>
-      <p className="text-[13px] text-nav">
-        {formula?.formula}; GST = (Rate + Surcharge + FSC) × GST %. The rate and surcharge come from the card&apos;s country group for the destination&apos;s country. Cards with the same name share one weight rule (Weight Rules).
-      </p>
+      <FormulaNote mode={value.formulaMode} />
     </div>
   );
 }
+
+/** The card's fields as saved: Edit details opens the form. */
+export function CardDetailsView({ value }: { value: CardFields }) {
+  const rows = [
+    ["Rate type", label(RATE_TYPES, value.rateType)],
+    ["Calculation equation", label(FORMULAS, value.formulaMode)],
+    ["Status", value.active ? "Active (used by the calculator)" : "Not active (not used by the calculator)"],
+    ["FSC %", `${Number(value.fscPercent)}%`],
+    ["GST %", `${Number(value.gstPercent)}%`],
+  ];
+  return (
+    <div className="flex flex-col gap-4">
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex min-w-0 flex-col gap-0.5">
+            <dt className="text-[13px] font-medium text-nav/80">{k}</dt>
+            <dd className="text-[14px] font-medium text-black">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <FormulaNote mode={value.formulaMode} />
+    </div>
+  );
+}
+
+const FormulaNote = ({ mode }: { mode: CardFields["formulaMode"] }) => (
+  <p className="text-[13px] text-nav">
+    {FORMULAS.find((f) => f.value === mode)?.formula}; GST = (Rate + Surcharge + FSC) × GST %. The rate and surcharge come from the card&apos;s country group for the destination&apos;s country.
+  </p>
+);

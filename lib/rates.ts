@@ -2,9 +2,6 @@
 // send them. Weights and prices travel as exact decimal text.
 
 export type Step = { upToKg: number | null; stepKg: number };
-export type WeightRule = { id: string; useVolumetric: boolean; divisor: number | null; minChargeableKg: string | null; steps: Step[]; updatedAt: string };
-// A courier as the rate cards name it (cards with one name share it): for its weight rule
-export type Courier = { id: string; name: string; rateCards: string[]; weightRules: WeightRule[] };
 // The rate types: each has its own rate cards
 export type RateType = "b2b" | "dc" | "co_courier";
 export const RATE_TYPES: { value: RateType; label: string }[] = [

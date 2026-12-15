@@ -274,11 +274,6 @@ export default function CalculatorPage() {
               <div className="flex flex-col rounded-[14px] bg-[rgb(71_215_251/0.16)] px-4">
                 <Row k="Rate type">{labelOf(RATE_TYPES, quote.rateType)}</Row>
                 <Row k="Rate card">{quote.card.name}</Row>
-                <Row k="Weight rule">
-                  {quote.weightRule
-                    ? [quote.weightRule.useVolumetric && quote.weightRule.divisor ? `L × W × H ÷ ${quote.weightRule.divisor}` : "actual weight", quote.weightRule.minChargeableKg && `min ${Number(quote.weightRule.minChargeableKg)} kg`, quote.weightRule.steps.length ? `rounded up by ${quote.weightRule.steps.map((s) => `${s.stepKg} kg${s.upToKg ? ` to ${s.upToKg} kg` : ""}`).join(", then ")}` : null].filter(Boolean).join("; ")
-                    : "none set: weight charged as entered"}
-                </Row>
               </div>
             </section>
           </div>
