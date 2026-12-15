@@ -2,31 +2,33 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { useRemove } from "@/components/feedback";
-import { Icon } from "@/components/Icon";
+import { NewCardDialog, newCard } from "@/components/rates/CardDetailsForm";
 import { card, h2, primary, RatesFrame } from "@/components/rates/RatesFrame";
 import { SkeletonRows } from "@/components/skeletons";
 import { Badge, col, EmptyState, IconButton, LoadFailed } from "@/components/ui";
-import { day, useApi } from "@/lib/api";
-import { CONTENTS, label, RATE_TYPES, SCOPES, type RateCard } from "@/lib/rates";
+import { useApi } from "@/lib/api";
+import { FORMULAS, label, RATE_TYPES, type RateCard } from "@/lib/rates";
 
-// Settings → Courier Rate Management: every rate card, with the Upload Courier Rate Excel button; each card can be
-// opened, edited (rate type, details, courier, account, dates) or deleted.
-const COLS = [["Courier / account", 160], ["Rate card", 220], ["Rates for", 170], ["Origin", 100], ["In force", 170], ["Prices", 90], ["Status", 100], ["Actions", 96]] as const;
+// Settings → Courier Rate Management: every rate card, and + New Rate Card; each card can be opened, edited (its
+// details and its country groups: countries, surcharge and prices), duplicated or deleted.
+const COLS = [["Rate card", 200], ["Rate type", 90], ["FSC", 64], ["GST", 64], ["Equation", 180], ["Country groups", 136], ["Prices", 110], ["Status", 96], ["Actions", 92]] as const;
+const pct = (v: string) => `${Number(v)}%`;
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 export default function RateCardsPage() {
   const cards = useApi<RateCard[]>("/rate-cards");
   const router = useRouter();
   const { remove, removing } = useRemove(cards.reload);
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
-  const state = (c: RateCard) => (!c.active ? ["Inactive", "slate"] : c.effectiveFrom > today ? ["Starts later", "amber"] : c.effectiveTo && c.effectiveTo < today ? ["Expired", "red"] : ["In force", "green"]) as [string, "slate" | "amber" | "red" | "green"];
+  const [creating, setCreating] = useState(false);
   const del = (c: RateCard) =>
     remove(c.id, {
       path: `/rate-cards/${c.id}`,
       title: "Delete rate card?",
       message: (
         <>
-          <b className="text-black">{c.name}</b> ({c.courier.name}, {c.account?.name ?? "general rates"}) and its {c.prices} prices{c.destinations ? ` and ${c.destinations} destinations` : ""} will be deleted. The calculator stops using it at once.
+          <b className="text-black">{c.name}</b> and its {plural(c.groups, "country group")} with {plural(c.prices, "price")} will be deleted. The calculator stops using it at once.
         </>
       ),
       confirmLabel: "Delete",
@@ -38,19 +40,18 @@ export default function RateCardsPage() {
     <RatesFrame
       sub={0}
       action={
-        <Link href="/settings/courier-rates/upload" className={primary}>
-          <Icon name="upload" size={20} className="text-white" />
-          Upload Courier Rate Excel
-        </Link>
+        <button suppressHydrationWarning type="button" onClick={() => setCreating(true)} className={primary}>
+          + New Rate Card
+        </button>
       }
     >
       <section className={card}>
         <div className="flex flex-col gap-0.5">
           <h2 className={h2}>Rate cards</h2>
-          <p className="text-[14px] text-nav">The Rate Calculator prices shipments from the cards in force, by rate type, adding each courier&apos;s ESS, FSC and GST (set under Couriers &amp; Accounts). Edit a card for its rate type, name, courier, account and dates; a new rate list is uploaded as a new card.</p>
+          <p className="text-[14px] text-nav">The Rate Calculator prices shipments from the active cards of the chosen rate type: the card&apos;s country group for the destination&apos;s country gives the price for the weight and the surcharge, then the card&apos;s FSC and GST apply. Click + New Rate Card to create a card, or open a card to edit its details and country groups, or to duplicate it.</p>
         </div>
         <div className="table-scroll">
-          <div className="flex min-w-[1106px] flex-col">
+          <div className="flex min-w-[1032px] flex-col">
             <div className="flex border-b border-stroke2 py-2.5 text-[13px] font-medium text-nav/80">
               {COLS.map(([l, w]) => (
                 <p key={l} className={`shrink-0 pr-3 ${l === "Actions" ? "text-center" : ""}`} style={col(w)}>{l}</p>
@@ -58,38 +59,26 @@ export default function RateCardsPage() {
             </div>
             {!cards.data && !cards.error && <SkeletonRows columns={COLS.map(([, w]) => w)} rows={4} grow />}
             {!cards.data && cards.error && <LoadFailed what="rate cards" onRetry={cards.reload} />}
-            {cards.data?.length === 0 && <EmptyState>No rate cards yet. Add the courier under Couriers &amp; Accounts, then upload its rate Excel.</EmptyState>}
+            {cards.data?.length === 0 && <EmptyState>No rate cards yet. Click + New Rate Card to add one.</EmptyState>}
             {cards.data?.map((c) => {
-              const [s, tone] = state(c);
+              const [s, tone] = (!c.active ? ["Inactive", "slate"] : !c.prices ? ["No prices", "amber"] : ["Active", "green"]) as [string, "slate" | "amber" | "green"];
               return (
                 <div key={c.id} className="flex items-start border-b border-stroke2 py-2.5 text-[14px] font-medium text-black">
-                  <p className="shrink-0 pr-3 break-words" style={col(160)}>
-                    <span className="block font-semibold text-selected">{c.courier.name}</span>
-                    <span className="text-[13px] text-nav">{c.account?.name ?? "General rates"}</span>
-                  </p>
-                  <p className="shrink-0 pr-3 break-words" style={col(220)}>
-                    <Link href={`/settings/courier-rates/${c.id}`} className="hover:text-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
+                  <p className="shrink-0 pr-3 break-words" style={col(200)}>
+                    <Link href={`/settings/courier-rates/${c.id}`} className="font-semibold text-selected hover:text-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
                       {c.name}
                     </Link>
-                    {c.import && <span className="block text-[12px] font-normal text-nav break-all">{c.import.fileName}</span>}
                   </p>
-                  <p className="shrink-0 pr-3 text-[13px]" style={col(170)}>
-                    <span className="font-semibold">{label(RATE_TYPES, c.rateType)}</span> · {label(SCOPES, c.scope)}
-                    {c.service && ` · ${c.service}`}
-                    <span className="block text-nav">{label(CONTENTS, c.contents)}</span>
-                  </p>
-                  <p className="shrink-0 pr-3" style={col(100)}>{c.origin || "------"}</p>
-                  <p className="shrink-0 pr-3 text-[13px]" style={col(170)}>
-                    {day(c.effectiveFrom)} – {c.effectiveTo ? day(c.effectiveTo) : "no expiry"}
-                  </p>
-                  <p className="shrink-0 pr-3" style={col(90)}>
-                    {c.prices}
-                    {c.destinations > 0 && <span className="block text-[12px] font-normal text-nav">{c.destinations} destinations</span>}
-                  </p>
-                  <div className="shrink-0" style={col(100)}>
+                  <p className="shrink-0 pr-3" style={col(90)}>{label(RATE_TYPES, c.rateType)}</p>
+                  <p className="shrink-0 pr-3" style={col(64)}>{pct(c.fscPercent)}</p>
+                  <p className="shrink-0 pr-3" style={col(64)}>{pct(c.gstPercent)}</p>
+                  <p className="shrink-0 pr-3 text-[13px]" style={col(180)}>{label(FORMULAS, c.formulaMode)}</p>
+                  <p className={`shrink-0 pr-3 ${c.groups ? "" : "text-nav"}`} style={col(136)}>{c.groups || "None"}</p>
+                  <p className="shrink-0 pr-3" style={col(110)}>{c.prices}</p>
+                  <div className="shrink-0" style={col(96)}>
                     <Badge label={s} tone={tone} />
                   </div>
-                  <div className="flex shrink-0 justify-center gap-1" style={col(96)}>
+                  <div className="flex shrink-0 justify-center gap-1" style={col(92)}>
                     <IconButton icon="edit" label={`Edit ${c.name}`} onClick={() => router.push(`/settings/courier-rates/${c.id}`)} />
                     <IconButton icon="delete" label={`Delete ${c.name}`} onClick={() => del(c)} disabled={removing === c.id} />
                   </div>
@@ -99,6 +88,7 @@ export default function RateCardsPage() {
           </div>
         </div>
       </section>
+      {creating && <NewCardDialog initial={newCard()} onClose={() => setCreating(false)} />}
     </RatesFrame>
   );
 }

@@ -7,11 +7,10 @@ import { SectionHeader, UnderlineTabs } from "@/components/users/SectionHeader";
 
 const SUB = [
   { label: "Rate Cards", href: "/settings/courier-rates" },
-  { label: "Couriers & Accounts", href: "/settings/courier-rates/couriers" },
   { label: "Weight Rules", href: "/settings/courier-rates/weights" },
 ];
 
-/** Settings → Courier Rate Management: the Settings tabs, then this section's own (rate cards, couriers, weight rules). */
+/** Settings → Courier Rate Management: the Settings tabs, then this section's own (rate cards, weight rules). */
 export function RatesFrame({ sub, action, children }: { sub: number | null; action?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-4 p-4 sm:p-6">

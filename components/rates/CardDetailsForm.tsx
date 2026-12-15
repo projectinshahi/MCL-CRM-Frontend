@@ -1,72 +1,95 @@
 "use client";
 
-import { DateField, Field, IconButton, SelectField, TextInput } from "@/components/ui";
-import { CONTENTS, RATE_TYPES, SCOPES, type CardDetails } from "@/lib/rates";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { useToast } from "@/components/feedback";
+import { Field, Modal, ModalActions, SelectField, TextInput } from "@/components/ui";
+import { api, fieldErrors } from "@/lib/api";
+import { FORMULAS, RATE_TYPES, type CardFields, type RateCard } from "@/lib/rates";
 import { checkbox } from "./RatesFrame";
 
-/** A rate card's details: its rate type, who it's for and when it applies. ESS, FSC and GST are the courier's. */
-export function CardDetailsForm({ value, onChange, accounts, errors, couriers }: {
-  value: CardDetails;
-  onChange: (v: CardDetails) => void;
-  accounts: { id: string; name: string }[];
-  errors: Record<string, string>;
-  couriers?: { id: string; name: string }[]; // given: the card's courier can be changed here (its account is then reset)
-}) {
-  const set = <K extends keyof CardDetails>(k: K) => (v: CardDetails[K]) => onChange({ ...value, [k]: v });
+/** A new card: B2B, FSC on the rate and surcharge, GST 18 %, used by the calculator once it has prices. */
+export const newCard = (): CardFields => ({ name: "", rateType: "b2b", fscPercent: "", gstPercent: "18", formulaMode: "rate_and_surcharge", active: true });
+
+/** The fields as the API takes them (a duplicate's form is built from the whole loaded card). */
+export const cardBody = (f: CardFields) => ({ name: f.name, rateType: f.rateType, fscPercent: f.fscPercent.trim(), gstPercent: f.gstPercent.trim(), formulaMode: f.formulaMode, active: f.active });
+
+/** What must be filled in before saving: the API checks the rest. */
+export function missing(f: CardFields) {
+  const e: Record<string, string> = {};
+  if (!f.name.trim()) e.name = "Enter the rate card name.";
+  if (!f.fscPercent.trim()) e.fscPercent = "Enter the FSC %.";
+  if (!f.gstPercent.trim()) e.gstPercent = "Enter the GST %.";
+  return e;
+}
+
+/**
+ * Creates a rate card, then opens it to enter its country groups: an empty card, or (copyFrom) a copy of another card's
+ * country groups with their prices.
+ */
+export function NewCardDialog({ initial, copyFrom, onClose }: { initial: CardFields; copyFrom?: { id: string; name: string }; onClose: () => void }) {
+  const [form, setForm] = useState(initial);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const toast = useToast();
+  const router = useRouter();
+  const save = async () => {
+    if (saving) return;
+    const e = missing(form);
+    if (Object.keys(e).length) return setErrors(e);
+    setSaving(true);
+    setErrors({});
+    try {
+      const saved = await api<RateCard>("/rate-cards", { method: "POST", body: { ...cardBody(form), copyFrom: copyFrom?.id ?? null } });
+      toast.success(copyFrom ? "Rate card duplicated" : "Rate card created", saved.name);
+      router.push(`/settings/courier-rates/${saved.id}`);
+    } catch (err) {
+      const f = fieldErrors(err);
+      if (Object.keys(f).length) setErrors(f);
+      else toast.apiError(err, "Couldn't create the rate card");
+      setSaving(false);
+    }
+  };
+  return (
+    <Modal open onClose={onClose} title={copyFrom ? `Duplicate ${copyFrom.name}` : "New rate card"} className="w-[760px] gap-4!">
+      <p className="text-[14px] text-nav">
+        {copyFrom
+          ? "The copy gets this card's country groups: their countries, surcharges and prices. It starts switched off: tick Active when the calculator should use it."
+          : "Its country groups (countries, surcharge and prices) are entered next, on the card's page. The calculator uses it once it has prices."}
+      </p>
+      <CardDetailsForm value={form} onChange={setForm} errors={errors} />
+      <div>
+        <ModalActions onCancel={onClose} onDone={save} doneLabel={copyFrom ? "Duplicate" : "Create"} pending={saving} pendingLabel={copyFrom ? "Duplicating…" : "Creating…"} />
+      </div>
+    </Modal>
+  );
+}
+
+/** A rate card's own fields: its name, rate type, FSC, GST, how FSC is worked out, and whether the calculator uses it. */
+export function CardDetailsForm({ value, onChange, errors }: { value: CardFields; onChange: (v: CardFields) => void; errors: Record<string, string> }) {
+  const set = <K extends keyof CardFields>(k: K) => (v: CardFields[K]) => onChange({ ...value, [k]: v });
+  const formula = FORMULAS.find((f) => f.value === value.formulaMode);
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Rate card name" error={errors.name} required>
-          <TextInput value={value.name} onChange={(e) => set("name")(e.target.value)} aria-invalid={!!errors.name || undefined} placeholder="e.g. FedEx IP Package – Cochin" />
+          <TextInput value={value.name} onChange={(e) => set("name")(e.target.value)} aria-invalid={!!errors.name || undefined} placeholder="e.g. FedEx, Aramex, DHL" />
         </Field>
         <Field label="Rate type" error={errors.rateType} required>
           <div>
-            <SelectField value={value.rateType} options={RATE_TYPES} onChange={(v) => set("rateType")(v as CardDetails["rateType"])} />
+            <SelectField value={value.rateType} options={RATE_TYPES} onChange={(v) => set("rateType")(v as CardFields["rateType"])} />
           </div>
         </Field>
-        {couriers && (
-          <Field label="Courier" error={errors.courierId} required>
-            <div>
-              <SelectField value={value.courierId} options={couriers.map((c) => ({ value: c.id, label: c.name }))} onChange={(v) => v !== value.courierId && onChange({ ...value, courierId: v, accountId: null })} />
-            </div>
-          </Field>
-        )}
-        <Field label="Account" error={errors.accountId}>
+        <Field label="Calculation equation" error={errors.formulaMode} required>
           <div>
-            <SelectField value={value.accountId ?? ""} options={[{ value: "", label: "General rates (no account)" }, ...accounts.map((a) => ({ value: a.id, label: a.name }))]} onChange={(v) => set("accountId")(v || null)} />
+            <SelectField value={value.formulaMode} options={FORMULAS} onChange={(v) => set("formulaMode")(v as CardFields["formulaMode"])} />
           </div>
         </Field>
-        <Field label="Domestic or international">
-          <div>
-            <SelectField value={value.scope} options={SCOPES} onChange={(v) => set("scope")(v as CardDetails["scope"])} />
-          </div>
+        <Field label="FSC %" error={errors.fscPercent} required>
+          <TextInput value={value.fscPercent} onChange={(e) => set("fscPercent")(e.target.value)} inputMode="decimal" placeholder="e.g. 59" aria-invalid={!!errors.fscPercent || undefined} />
         </Field>
-        <Field label="Service" error={errors.service}>
-          <TextInput value={value.service} onChange={(e) => set("service")(e.target.value)} placeholder="e.g. International Priority" />
-        </Field>
-        <Field label="Shipment contents">
-          <div>
-            <SelectField value={value.contents} options={CONTENTS} onChange={(v) => set("contents")(v as CardDetails["contents"])} />
-          </div>
-        </Field>
-        <Field label="Origin" error={errors.origin}>
-          <TextInput value={value.origin} onChange={(e) => set("origin")(e.target.value)} placeholder="e.g. Kochi (empty: any)" />
-        </Field>
-        <Field label="Effective from" error={errors.effectiveFrom} required>
-          <div>
-            <DateField value={value.effectiveFrom} onChange={set("effectiveFrom")} invalid={!!errors.effectiveFrom} />
-          </div>
-        </Field>
-        <Field label="Expires after" error={errors.effectiveTo}>
-          <div className="flex items-center gap-2">
-            <div className="flex-1">
-              <DateField value={value.effectiveTo ?? ""} onChange={(v) => set("effectiveTo")(v || null)} min={value.effectiveFrom || undefined} invalid={!!errors.effectiveTo} />
-            </div>
-            {value.effectiveTo && <IconButton icon="close" label="No expiry date" onClick={() => set("effectiveTo")(null)} />}
-          </div>
-        </Field>
-        <Field label="Currency" error={errors.currency}>
-          <TextInput value={value.currency} onChange={(e) => set("currency")(e.target.value.toUpperCase())} maxLength={3} />
+        <Field label="GST %" error={errors.gstPercent} required>
+          <TextInput value={value.gstPercent} onChange={(e) => set("gstPercent")(e.target.value)} inputMode="decimal" placeholder="e.g. 18" aria-invalid={!!errors.gstPercent || undefined} />
         </Field>
         <div className="flex flex-col justify-end pb-2">
           <label className="flex cursor-pointer items-center gap-2.5 text-[14px] text-black">
@@ -75,7 +98,9 @@ export function CardDetailsForm({ value, onChange, accounts, errors, couriers }:
           </label>
         </div>
       </div>
-      <p className="text-[13px] text-nav">The calculator adds the courier&apos;s ESS, FSC and GST for this rate type to these prices (Couriers &amp; Accounts → Edit courier).</p>
+      <p className="text-[13px] text-nav">
+        {formula?.formula}; GST = (Rate + Surcharge + FSC) × GST %. The rate and surcharge come from the card&apos;s country group for the destination&apos;s country. Cards with the same name share one weight rule (Weight Rules).
+      </p>
     </div>
   );
 }

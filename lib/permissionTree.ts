@@ -23,7 +23,7 @@ const INCLUDES: Record<string, string> = {
   customers: "Customers list and details; edit, delete, activities, files; export",
   follow_ups: "Follow-ups list; add, edit, complete, delete; history, export",
   calculator: "Rate quotes",
-  settings: "Lead sources, lead statuses, services; Courier Rate Management (rate cards, couriers, weights, Excel upload)",
+  settings: "Lead sources, lead statuses, services; Courier Rate Management (rate cards, weight rules)",
   operations: "Shipments list and details; edit; Excel import; export",
   users: "Users and roles (the Role tab): add, edit, delete",
 };

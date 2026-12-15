@@ -8,10 +8,11 @@ import { EmptyState, Field, IconButton, LoadFailed, Modal, ModalActions, TextInp
 import { api, fieldErrors, useApi } from "@/lib/api";
 import type { Courier, WeightRule } from "@/lib/rates";
 
-// How each courier works out the weight it charges for: dimensional weight (L × W × H ÷ divisor), a minimum, and
-// rounding up by weight band (e.g. to the next 0.5 kg up to 20 kg, then to the next 1 kg). Per courier, or per service.
-type Form = { service: string; useVolumetric: boolean; divisor: string; minChargeableKg: string; steps: { upToKg: string; stepKg: string }[] };
-const EMPTY: Form = { service: "", useVolumetric: true, divisor: "5000", minChargeableKg: "", steps: [{ upToKg: "20", stepKg: "0.5" }, { upToKg: "", stepKg: "1" }] };
+// How each rate card works out the weight it charges for: dimensional weight (L × W × H ÷ divisor), a minimum, and
+// rounding up by weight band (e.g. to the next 0.5 kg up to 20 kg, then to the next 1 kg). Cards with the same name
+// share one rule (they are one courier's).
+type Form = { useVolumetric: boolean; divisor: string; minChargeableKg: string; steps: { upToKg: string; stepKg: string }[] };
+const EMPTY: Form = { useVolumetric: true, divisor: "5000", minChargeableKg: "", steps: [{ upToKg: "20", stepKg: "0.5" }, { upToKg: "", stepKg: "1" }] };
 
 /** What a rule does to a few weights, worked out here only to show it (the API applies the rule). */
 function example(f: Form) {
@@ -32,6 +33,7 @@ const ruleText = (r: WeightRule) =>
   ]
     .filter(Boolean)
     .join("; ");
+const cardsOf = (c: Courier) => (c.rateCards.length ? c.rateCards.join(", ") : c.name);
 
 export default function WeightRulesPage() {
   const couriers = useApi<Courier[]>("/couriers");
@@ -47,27 +49,24 @@ export default function WeightRulesPage() {
     setErrors({});
     setForm(
       rule
-        ? { service: rule.service, useVolumetric: rule.useVolumetric, divisor: rule.divisor ? String(rule.divisor) : "", minChargeableKg: rule.minChargeableKg ?? "", steps: rule.steps.map((s) => ({ upToKg: s.upToKg === null ? "" : String(s.upToKg), stepKg: String(s.stepKg) })) }
+        ? { useVolumetric: rule.useVolumetric, divisor: rule.divisor ? String(rule.divisor) : "", minChargeableKg: rule.minChargeableKg ?? "", steps: rule.steps.map((s) => ({ upToKg: s.upToKg === null ? "" : String(s.upToKg), stepKg: String(s.stepKg) })) }
         : EMPTY,
     );
   };
   const save = async () => {
     if (!editing || saving) return;
-    if (!editing.rule && !form.service.trim() && editing.courier.weightRules.some((r) => r.service === ""))
-      return setErrors({ service: "This courier already has a rule for all its services: enter the service this one is for." });
     setSaving(true);
     try {
       await api(`/couriers/${editing.courier.id}/weight-rules`, {
         method: "PUT",
         body: {
-          service: form.service.trim(),
           useVolumetric: form.useVolumetric,
           divisor: form.divisor ? Number(form.divisor) : null,
           minChargeableKg: form.minChargeableKg || null,
           steps: form.steps.filter((s) => s.stepKg).map((s) => ({ upToKg: s.upToKg ? Number(s.upToKg) : null, stepKg: Number(s.stepKg) })),
         },
       });
-      toast.success("Weight rule saved", `${editing.courier.name}${form.service ? ` · ${form.service}` : ""}`);
+      toast.success("Weight rule saved", cardsOf(editing.courier));
       setEditing(null);
       couriers.reload();
     } catch (err) {
@@ -79,7 +78,7 @@ export default function WeightRulesPage() {
     }
   };
   const remove = async (c: Courier, r: WeightRule) => {
-    if (!(await confirm({ title: "Remove weight rule?", message: `${c.name}${r.service ? ` · ${r.service}` : ""}: weights will be charged as entered until a rule is set again.`, confirmLabel: "Remove", danger: true }))) return;
+    if (!(await confirm({ title: "Remove weight rule?", message: `${cardsOf(c)}: weights will be charged as entered until a rule is set again.`, confirmLabel: "Remove", danger: true }))) return;
     try {
       await api(`/weight-rules/${r.id}`, { method: "DELETE" });
       couriers.reload();
@@ -90,42 +89,43 @@ export default function WeightRulesPage() {
   const setStep = (i: number, k: "upToKg" | "stepKg", v: string) => setForm((f) => ({ ...f, steps: f.steps.map((s, j) => (j === i ? { ...s, [k]: v } : s)) }));
 
   return (
-    <RatesFrame sub={2}>
+    <RatesFrame sub={1}>
       {!couriers.data && !couriers.error && <SkeletonLines rows={4} />}
-      {!couriers.data && couriers.error && <LoadFailed what="couriers" onRetry={couriers.reload} />}
+      {!couriers.data && couriers.error && <LoadFailed what="weight rules" onRetry={couriers.reload} />}
       {couriers.data?.length === 0 && (
         <section className={card}>
-          <EmptyState>Add a courier under Couriers &amp; Accounts first.</EmptyState>
+          <EmptyState>No rate cards yet. Create a rate card first, then set its weight rule here.</EmptyState>
         </section>
       )}
       {couriers.data?.map((c) => (
         <section key={c.id} className={card}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className={h2}>{c.name}</h2>
-            <button suppressHydrationWarning type="button" onClick={() => open(c, null)} className={secondary}>
-              {c.weightRules.some((r) => r.service === "") ? "+ Rule for one service" : "+ Set weight rule"}
-            </button>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <h2 className={`${h2} break-words`}>{cardsOf(c)}</h2>
+              {!c.rateCards.length && <span className="text-[13px] text-nav">No rate card uses this rule now.</span>}
+            </div>
+            {c.weightRules.length === 0 && (
+              <button suppressHydrationWarning type="button" onClick={() => open(c, null)} className={secondary}>
+                + Set weight rule
+              </button>
+            )}
           </div>
           {c.weightRules.length === 0 && <p className="text-[14px] text-nav">No weight rule: the calculator charges the weight as entered, and says so.</p>}
           {c.weightRules.map((r) => (
             <div key={r.id} className="flex items-start justify-between gap-3 border-t border-stroke2 pt-3">
               <div className="flex min-w-0 flex-col gap-0.5">
-                <span className="text-[14px] font-semibold text-black">{r.service ? `Service: ${r.service}` : "All services"}</span>
-                <span className="text-[13px] text-nav">{ruleText(r)}</span>
+                <span className="text-[14px] text-black">{ruleText(r)}</span>
               </div>
               <div className="flex shrink-0 gap-1">
-                <IconButton icon="edit" label={`Edit ${c.name} weight rule`} onClick={() => open(c, r)} />
-                <IconButton icon="delete" label={`Remove ${c.name} weight rule`} onClick={() => remove(c, r)} />
+                <IconButton icon="edit" label={`Edit ${cardsOf(c)} weight rule`} onClick={() => open(c, r)} />
+                <IconButton icon="delete" label={`Remove ${cardsOf(c)} weight rule`} onClick={() => remove(c, r)} />
               </div>
             </div>
           ))}
         </section>
       ))}
 
-      <Modal open={!!editing} onClose={() => setEditing(null)} title={`${editing?.courier.name ?? ""} weight rule`} className="w-[620px] gap-4!">
-        <Field label="Service (empty: all of the courier's services)" error={errors.service}>
-          <TextInput value={form.service} onChange={(e) => setForm((f) => ({ ...f, service: e.target.value }))} disabled={!!editing?.rule} placeholder="e.g. International Priority" />
-        </Field>
+      <Modal open={!!editing} onClose={() => setEditing(null)} title={`${editing ? cardsOf(editing.courier) : ""} weight rule`} className="w-[620px] gap-4!">
         <label className="flex cursor-pointer items-center gap-2.5 text-[14px] text-black">
           <input suppressHydrationWarning type="checkbox" checked={form.useVolumetric} onChange={(e) => setForm((f) => ({ ...f, useVolumetric: e.target.checked }))} className={checkbox} />
           Charge dimensional weight when it is more than the actual weight

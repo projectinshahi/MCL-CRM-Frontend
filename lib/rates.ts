@@ -1,119 +1,46 @@
-// Courier rate management and the calculator, as MCL-CRM-Backend's /couriers, /rate-cards, /rate-imports and
-// /calculator endpoints send them. Weights and prices travel as exact decimal text.
-import type { Cell } from "./operations";
+// Courier rate management and the calculator, as MCL-CRM-Backend's /couriers, /rate-cards and /calculator endpoints
+// send them. Weights and prices travel as exact decimal text.
 
-export type Account = { id: string; name: string; note: string | null; active: boolean; rateCards?: number };
 export type Step = { upToKg: number | null; stepKg: number };
-export type WeightRule = { id: string; service: string; useVolumetric: boolean; divisor: number | null; minChargeableKg: string | null; steps: Step[]; updatedAt: string };
-// The rate types: each has its own rate cards, and each courier its own margin (%), ESS (₹), FSC (%) and GST (%) for it
+export type WeightRule = { id: string; useVolumetric: boolean; divisor: number | null; minChargeableKg: string | null; steps: Step[]; updatedAt: string };
+// A courier as the rate cards name it (cards with one name share it): for its weight rule
+export type Courier = { id: string; name: string; rateCards: string[]; weightRules: WeightRule[] };
+// The rate types: each has its own rate cards
 export type RateType = "b2b" | "dc" | "co_courier";
 export const RATE_TYPES: { value: RateType; label: string }[] = [
   { value: "b2b", label: "B2B" },
   { value: "dc", label: "DC" },
   { value: "co_courier", label: "Co-Courier" },
 ];
-export type Pricing = { rateType: RateType; marginPercent: string; ess: string; fscPercent: string; gstPercent: string };
-// A courier's surcharge by destination country on its international rates (FedEx demand surcharge, Aramex ESS):
-// ₹ per chargeable kg, at least the minimum. No countries: every country not in another region.
-export type Surcharge = { name: string; countries: string[]; perKg: string; minCharge: string };
-export type Courier = { id: string; name: string; active: boolean; rateCards: number; accounts: Account[]; weightRules: WeightRule[]; pricing: Pricing[]; surcharges: Surcharge[] };
-
-export type Scope = "domestic" | "international";
-export type Contents = "any" | "document" | "non_document";
-
-export const SCOPES: { value: Scope; label: string }[] = [
-  { value: "international", label: "International" },
-  { value: "domestic", label: "Domestic (India)" },
-];
-export const CONTENTS: { value: Contents; label: string }[] = [
-  { value: "any", label: "Documents and parcels" },
-  { value: "document", label: "Documents (DOX)" },
-  { value: "non_document", label: "Parcels (NDOX)" },
+// What a card's FSC is a percentage of; GST is always on the rate, surcharge and FSC together
+export type FormulaMode = "rate_and_surcharge" | "rate_only";
+export const FORMULAS: { value: FormulaMode; label: string; formula: string }[] = [
+  { value: "rate_and_surcharge", label: "FSC on Rate + Surcharge", formula: "FSC = (Rate + Surcharge) × FSC %" },
+  { value: "rate_only", label: "FSC on Rate only", formula: "FSC = Rate × FSC %" },
 ];
 export const label = <T extends string>(list: { value: T; label: string }[], v: T) => list.find((x) => x.value === v)?.label ?? v;
 
-export type CardDetails = {
-  courierId: string;
-  accountId: string | null;
-  name: string;
-  rateType: RateType;
-  scope: Scope;
-  service: string;
-  contents: Contents;
-  origin: string;
-  currency: string;
-  effectiveFrom: string;
-  effectiveTo: string | null;
-  active: boolean;
-};
-
-export type RateCard = Omit<CardDetails, "courierId" | "accountId"> & {
+// What is entered for a rate card (the courier is the one named like it)
+export type CardFields = { name: string; rateType: RateType; fscPercent: string; gstPercent: string; formulaMode: FormulaMode; active: boolean };
+export type RateCard = CardFields & {
   id: string;
-  courier: { id: string; name: string };
-  account: { id: string; name: string } | null;
+  groups: number;
   prices: number;
-  destinations: number;
-  import: { id: string; fileName: string } | null;
-  layout: { sheet: string; table: TableLayout } | null;
   createdBy: { id: string; name: string };
   createdAt: string;
   updatedAt: string;
 };
-export type RateCardDetail = RateCard & {
-  zones: string[];
-  weights: { label: string; kind: Kind; fromKg: string; toKg: string | null; unitKg: string | null }[];
-  grid: ({ price: string; cell: string } | null)[][];
-};
+// A card's country group: its countries by name (Rest of World: none, every country not in another group), its surcharge
+// (FedEx demand surcharge, Aramex ESS, a fixed ESS: ₹ per chargeable kg, at least the minimum; 0 for none) and its
+// weight-slab freight prices
+export type CountryGroup = { id: string; name: string; restOfWorld: boolean; countries: string[]; perKg: string; minCharge: string; slabs: SlabPrice[] };
+export type RateCardDetail = RateCard & { countryGroups: CountryGroup[] };
 
-// ---------- reading a rate workbook ----------
+// ---------- weight slabs ----------
 
 export type Kind = "flat" | "per_kg" | "additional";
 export type Slab = { kind: Kind; fromKg: string; toKg: string | null; unitKg: string | null };
-export type TableLayout = {
-  sheet: number;
-  orientation: "weights_down" | "weights_across";
-  headerRow: number;
-  labelColumn: number;
-  lastColumn: number;
-  firstRow: number;
-  lastRow: number;
-  unit: "kg" | "lb";
-  readings?: Record<string, Slab>;
-};
-export type ZoneLayout = { sheet: number; headerRow: number; pairs: { key: number; zone: number }[] };
-export type Workbook = {
-  id: string;
-  fileName: string;
-  fileSize: number;
-  createdAt: string;
-  createdBy: { id: string; name: string };
-  cards: { id: string; name: string }[];
-  sheets: { index: number; name: string; rows: number; columns: number; tables: (TableLayout & { cells: number })[]; zoneList: ZoneLayout | null }[];
-};
-export type SheetWindow = { name: string; total: number; from: number; rows: Cell[][] };
-export type Problem = { cell: string | null; level: "error" | "warning"; message: string };
-export type ReadResult = {
-  weights: { label: string; slab: Slab | null; read: "auto" | "set" | "none"; at: string }[];
-  zones: { label: string; key: string; at: string }[];
-  prices: number;
-  empty: number;
-  grid: (string | null)[][];
-  zoneList: { count: number; sample: { destination: string; zone: string; cell: string }[]; zones: string[] } | null;
-  problems: Problem[];
-};
-
-/** "A" for column 1, "AA" for 27: as Excel names columns. */
-export function columnLetter(n: number) {
-  let s = "";
-  for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) s = String.fromCharCode(65 + ((x - 1) % 26)) + s;
-  return s;
-}
-/** Column 1 for "A" (case and spaces ignored), or NaN. */
-export function columnNumber(s: string) {
-  const t = s.trim().toUpperCase();
-  if (!/^[A-Z]{1,3}$/.test(t)) return NaN;
-  return [...t].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
-}
+export type SlabPrice = Slab & { price: string; label: string };
 
 const LB = "0.45359237";
 const kg = (s: string) => `${Number(s)} kg`;
@@ -132,25 +59,21 @@ export function slabText(s: Slab | null | undefined): string {
 
 // ---------- the calculator ----------
 
-export type CalcOptions = { couriers: { id: string; name: string; general: boolean; rateTypes: RateType[]; accounts: { id: string; name: string }[] }[]; origins: string[]; scopes: Scope[] };
-// Only the price (rate + ESS + surcharge + FSC), GST and total: the API never sends base, margin, ESS, surcharge or FSC
+export type CalcOptions = { cards: { id: string; name: string; rateType: RateType }[] };
+// Everyone sees the price (rate + surcharge + FSC), GST and total; administrators also the breakdown
 export type Quote = {
+  card: { id: string; name: string };
   rateType: RateType;
-  card: { id: string; name: string; service: string; contents: Contents; scope: Scope; origin: string; currency: string; effectiveFrom: string; effectiveTo: string | null; file: string | null };
-  courier: { id: string; name: string };
-  account: { id: string; name: string } | null;
-  zone: string;
-  zoneFound: string;
+  group: string; // the card's country group for the destination
   weight: { actualKg: string; volumetricKg: string | null; chargeableKg: string; notes: string[] };
-  weightRule: { service: string; divisor: number | null; useVolumetric: boolean; minChargeableKg: string | null; steps: Step[] } | null;
-  surchargeRegion: string | null; // the courier's surcharge region the destination is in (its amount isn't sent)
+  weightRule: { divisor: number | null; useVolumetric: boolean; minChargeableKg: string | null; steps: Step[] } | null;
   price: string;
   gstPercent: string;
   gst: string;
   total: string;
+  breakdown?: { rate: string; surcharge: string; fscPercent: string; fsc: string; formulaMode: FormulaMode };
 };
-export type QuoteResult = { quotes: Quote[]; unmatched: { card: string; courier: string; reason: string }[]; message: string | null };
+export type QuoteResult = { quotes: Quote[]; unmatched: { card: string; reason: string }[]; message: string | null };
 
-/** ₹1,234.50 (or the card's currency code), from exact decimal text. */
-export const money = (amount: string, currency = "INR") =>
-  `${currency === "INR" ? "₹" : `${currency} `}${Number(amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** ₹1,234.50, from exact decimal text. */
+export const money = (amount: string) => `₹${Number(amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
