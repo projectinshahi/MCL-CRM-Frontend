@@ -9,12 +9,19 @@ export const RATE_TYPES: { value: RateType; label: string }[] = [
   { value: "dc", label: "DC" },
   { value: "co_courier", label: "Co-Courier" },
 ];
-// What a card's FSC is a percentage of; GST is always on the rate, surcharge and FSC together
-export type FormulaMode = "rate_and_surcharge" | "rate_only";
-export const FORMULAS: { value: FormulaMode; label: string; formula: string }[] = [
-  { value: "rate_and_surcharge", label: "FSC on Rate + Surcharge", formula: "FSC = (Rate + Surcharge) × FSC %" },
-  { value: "rate_only", label: "FSC on Rate only", formula: "FSC = Rate × FSC %" },
+// A card's calculation equation (2026-12-16): FSC on the rate and the surcharge, the surcharge called DS (FedEx) or ESS
+// (Aramex / DHL); GST is always on the rate, surcharge and FSC together. Only these two are offered (2026-12-16): the API
+// still knows rate_only (FSC on the rate only), shown as "rate_only" / Surcharge if a card ever has it. term: what the card's
+// country groups' surcharge is called, on the card and in the calculator.
+export type FormulaMode = "ds" | "ess" | "rate_only";
+export const FORMULAS: { value: FormulaMode; label: string; formula: string; term: string; meaning: string }[] = [
+  { value: "ds", label: "RATE + DS + FSC + GST", formula: "FSC = (Rate + DS) × FSC %; GST = (Rate + DS + FSC) × GST %", term: "DS", meaning: "DS: FedEx Demand Surcharge." },
+  { value: "ess", label: "RATE + ESS + FSC + GST", formula: "FSC = (Rate + ESS) × FSC %; GST = (Rate + ESS + FSC) × GST %", term: "ESS", meaning: "ESS: Aramex / DHL Extended Service Surcharge." },
 ];
+/** What a card's surcharge is called: DS, ESS or Surcharge. */
+export const termOf = (m: FormulaMode) => FORMULAS.find((f) => f.value === m)?.term ?? "Surcharge";
+/** The same within a sentence: "DS", "ESS", "surcharge". */
+export const termIn = (m: FormulaMode) => (m === "rate_only" ? "surcharge" : termOf(m));
 export const label = <T extends string>(list: { value: T; label: string }[], v: T) => list.find((x) => x.value === v)?.label ?? v;
 
 // What is entered for a rate card (the courier is the one named like it)

@@ -5,11 +5,11 @@ import { useState } from "react";
 import { useToast } from "@/components/feedback";
 import { Field, Modal, ModalActions, SelectField, TextInput } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/api";
-import { FORMULAS, label, RATE_TYPES, type CardFields, type RateCard } from "@/lib/rates";
+import { FORMULAS, label, RATE_TYPES, termIn, type CardFields, type RateCard } from "@/lib/rates";
 import { checkbox } from "./RatesFrame";
 
-/** A new card: B2B, FSC on the rate and surcharge, GST 18 %, used by the calculator once it has prices. */
-export const newCard = (): CardFields => ({ name: "", rateType: "b2b", fscPercent: "", gstPercent: "18", formulaMode: "rate_and_surcharge", active: true });
+/** A new card: B2B, RATE + DS + FSC + GST, GST 18 %, used by the calculator once it has prices. */
+export const newCard = (): CardFields => ({ name: "", rateType: "b2b", fscPercent: "", gstPercent: "18", formulaMode: "ds", active: true });
 
 /** The fields as the API takes them (a duplicate's form is built from the whole loaded card). */
 export const cardBody = (f: CardFields) => ({ name: f.name, rateType: f.rateType, fscPercent: f.fscPercent.trim(), gstPercent: f.gstPercent.trim(), formulaMode: f.formulaMode, active: f.active });
@@ -127,8 +127,12 @@ export function CardDetailsView({ value }: { value: CardFields }) {
   );
 }
 
-const FormulaNote = ({ mode }: { mode: CardFields["formulaMode"] }) => (
-  <p className="text-[13px] text-nav">
-    {FORMULAS.find((f) => f.value === mode)?.formula}; GST = (Rate + Surcharge + FSC) × GST %. The rate and surcharge come from the card&apos;s country group for the destination&apos;s country.
-  </p>
-);
+/** The chosen equation written out, and what its surcharge is. */
+function FormulaNote({ mode }: { mode: CardFields["formulaMode"] }) {
+  const f = FORMULAS.find((x) => x.value === mode);
+  return (
+    <p className="text-[13px] text-nav">
+      <b className="font-semibold text-black">{f?.formula}.</b> {f?.meaning} The rate and {termIn(mode)} come from the card&apos;s country group for the destination&apos;s country.
+    </p>
+  );
+}

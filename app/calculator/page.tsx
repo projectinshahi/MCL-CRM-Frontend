@@ -8,7 +8,7 @@ import { Icon } from "@/components/Icon";
 import { SkeletonLines } from "@/components/skeletons";
 import { IconButton, LoadFailed, PageHeader, SelectField, Spinner } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
-import { label as labelOf, money, RATE_TYPES, type CalcOptions, type Quote, type QuoteResult, type RateType } from "@/lib/rates";
+import { label as labelOf, money, RATE_TYPES, termOf, type CalcOptions, type Quote, type QuoteResult, type RateType } from "@/lib/rates";
 
 // The Rate Calculator: prices a shipment from the rate cards administrators enter in Settings → Courier Rate
 // Management, for the rate type chosen (B2B, DC or Co-Courier): every card of it to compare, or one. Each card prices it from its
@@ -33,7 +33,9 @@ function Row({ k, children, strong = false }: { k: ReactNode; children: ReactNod
   );
 }
 
-const fscOf = (b: NonNullable<Quote["breakdown"]>) => `FSC (${Number(b.fscPercent)}% of ${b.formulaMode === "rate_only" ? "the rate" : "rate + surcharge"})`;
+const fscOf = (b: NonNullable<Quote["breakdown"]>) => `FSC (${Number(b.fscPercent)}% of ${b.formulaMode === "rate_only" ? "the rate" : `rate + ${termOf(b.formulaMode)}`})`;
+/** The surcharge row's name for the cards compared: "DS", "ESS", "DS / ESS"… */
+const termsOf = (quotes: Quote[]) => [...new Set(quotes.flatMap((q) => (q.breakdown ? [termOf(q.breakdown.formulaMode)] : [])))].join(" / ") || "Surcharge";
 
 export default function CalculatorPage() {
   const options = useApi<CalcOptions>("/calculator/options");
@@ -217,7 +219,7 @@ export default function CalculatorPage() {
                         {result.quotes.map((x) => <td key={x.card.id} className={td}>{x.breakdown && money(x.breakdown.rate)}</td>)}
                       </tr>
                       <tr className="border-b border-stroke2 text-nav">
-                        <td className={td}>Surcharge</td>
+                        <td className={td}>{termsOf(result.quotes)}</td>
                         {result.quotes.map((x) => <td key={x.card.id} className={td}>{x.breakdown && money(x.breakdown.surcharge)}</td>)}
                       </tr>
                       <tr className="border-b border-stroke2 text-nav">
@@ -260,7 +262,7 @@ export default function CalculatorPage() {
                 {quote.breakdown && (
                   <>
                     <Row k="Rate">{money(quote.breakdown.rate)}</Row>
-                    <Row k="Surcharge">{money(quote.breakdown.surcharge)}</Row>
+                    <Row k={termOf(quote.breakdown.formulaMode)}>{money(quote.breakdown.surcharge)}</Row>
                     <Row k={fscOf(quote.breakdown)}>{money(quote.breakdown.fsc)}</Row>
                   </>
                 )}

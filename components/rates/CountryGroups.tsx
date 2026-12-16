@@ -5,19 +5,21 @@ import { useRemove, useToast } from "@/components/feedback";
 import { Icon } from "@/components/Icon";
 import { EmptyState, Field, FIELD_LABEL, FieldError, IconButton, RequiredMark, SelectField, Spinner, TextInput } from "@/components/ui";
 import { api, fieldErrors, useApi } from "@/lib/api";
-import { slabText, type CountryGroup, type Kind, type SlabPrice } from "@/lib/rates";
+import { slabText, termIn, termOf, type CountryGroup, type FormulaMode, type Kind, type SlabPrice } from "@/lib/rates";
 import { card, checkbox, h2, primary, secondary } from "./RatesFrame";
 
 // A rate card's country groups, each saved on its own (POST / PUT / DELETE /rate-cards/:id/groups): its name, its
-// countries (or Rest of World), its surcharge and its weight-slab freight prices. The calculator prices a destination
+// countries (or Rest of World), its surcharge (called DS, ESS or Surcharge after the card's equation) and its
+// weight-slab freight prices. The calculator prices a destination
 // from its country's group. Several groups can be open at once (new ones and edits), each saved by its own button or all
 // together; a country picked in one isn't offered in the others. The API checks each group (each country in one group,
 // slabs that don't overlap); its messages are shown on the field they are about.
 
 type SlabForm = { key: number; kind: Kind; fromKg: string; toKg: string; unitKg: string; price: string };
 type GroupForm = { name: string; restOfWorld: boolean; countries: string[]; perKg: string; minCharge: string; slabs: SlabForm[] };
-/** An open group: a new one (n: its number among the open new ones) or a saved one being edited, with its unsaved form. */
-type Draft = { key: string; n: number; group?: CountryGroup; f: GroupForm; errors: Record<string, string>; saving: boolean };
+/** An open group: a new one (n: its number among the open new ones) or a saved one being edited, with its unsaved form;
+ *  folded: shown as one summary line (asked 2026-12-16), unfolded again when saving finds a problem in it. */
+type Draft = { key: string; n: number; group?: CountryGroup; f: GroupForm; errors: Record<string, string>; saving: boolean; folded: boolean };
 /** A group whose prices can be copied: a saved one, or another open new one. */
 type Source = { value: string; label: string; name: string; take: () => SlabForm[] };
 
@@ -72,34 +74,54 @@ function startOf(s: SlabForm, slabs: SlabForm[]) {
 
 const inr = (v: string) => `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-/** "₹93/kg, min ₹61", "₹998" (a fixed amount), "No surcharge". */
-function surchargeText(g: { perKg: string; minCharge: string }) {
+/** "France, Germany, Spain +2 more" or "Rest of World". */
+const whereText = (g: { restOfWorld: boolean; countries: string[] }) =>
+  g.restOfWorld ? "Rest of World" : !g.countries.length ? "No countries yet" : g.countries.length > 3 ? `${g.countries.slice(0, 3).join(", ")} +${g.countries.length - 3} more` : g.countries.join(", ");
+/** "DS ₹93/kg, min ₹61", "ESS ₹998" (a fixed amount), "No DS" (term: what the card's surcharge is called). */
+function surchargeText(g: { perKg: string; minCharge: string }, term: string) {
   const perKg = Number(g.perKg) > 0;
   const min = Number(g.minCharge) > 0;
-  if (!perKg && !min) return "No surcharge";
-  return `Surcharge ${perKg ? `${inr(g.perKg)}/kg` : inr(g.minCharge)}${perKg && min ? `, min ${inr(g.minCharge)}` : ""}`;
+  if (!perKg && !min) return `No ${term === "Surcharge" ? "surcharge" : term}`;
+  return `${term} ${perKg ? `${inr(g.perKg)}/kg` : inr(g.minCharge)}${perKg && min ? `, min ${inr(g.minCharge)}` : ""}`;
 }
 
-export function CountryGroups({ cardId, groups, onSaved }: { cardId: string; groups: CountryGroup[]; onSaved: () => void }) {
+export function CountryGroups({ cardId, formulaMode, groups, onSaved }: { cardId: string; formulaMode: FormulaMode; groups: CountryGroup[]; onSaved: () => void }) {
+  const term = termOf(formulaMode);
   const toast = useToast();
   const countries = useApi<string[]>("/settings/countries", undefined, 0, { keep: true }).data ?? [];
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [savingAll, setSavingAll] = useState(false);
   const { remove, removing } = useRemove(onSaved);
+  /** Asks first, then deletes the group with its weight-slab rates (from its row or its open editor). */
+  const del = (g: CountryGroup) =>
+    remove(g.id, {
+      path: `/rate-cards/${cardId}/groups/${g.id}`,
+      title: `Delete group ${g.name} and its weight-slab rates?`,
+      message: (
+        <>
+          <b className="text-black">{g.name}</b> and its {plural(g.slabs.length, "weight-slab rate")} will be deleted.{" "}
+          {g.restOfWorld ? "Countries in no other group aren't quoted on this card any more." : `${g.countries.length === 1 ? "Its country isn't" : `Its ${g.countries.length} countries aren't`} quoted on this card any more, unless it has a Rest of World group.`}
+        </>
+      ),
+      confirmLabel: "Delete",
+      success: "Country group deleted",
+      successDetail: g.name,
+      failTitle: "Couldn't delete the country group",
+    });
   // A saved group deleted meanwhile has no editor any more
   const open = drafts.filter((d) => !d.group || groups.some((g) => g.id === d.group!.id));
   const patch = (key: string, change: (d: Draft) => Partial<Draft>) => setDrafts((ds) => ds.map((d) => (d.key === key ? { ...d, ...change(d) } : d)));
   const close = (key: string) => setDrafts((ds) => ds.filter((d) => d.key !== key));
   const edit = (group?: CountryGroup) =>
     setDrafts((ds) =>
-      group && ds.some((d) => d.key === group.id) ? ds : [...ds, { key: group?.id ?? `new-${++seq}`, n: group ? 0 : Math.max(0, ...ds.filter((d) => !d.group).map((d) => d.n)) + 1, group, f: formOf(group), errors: {}, saving: false }],
+      group && ds.some((d) => d.key === group.id) ? ds : [...ds, { key: group?.id ?? `new-${++seq}`, n: group ? 0 : Math.max(0, ...ds.filter((d) => !d.group).map((d) => d.n)) + 1, group, f: formOf(group), errors: {}, saving: false, folded: false }],
     );
 
   /** Sends one open group; true once saved (its editor closes). Its problems are shown on its fields. */
   const save = async (d: Draft, quiet = false) => {
     const e = missing(d.f);
     if (Object.keys(e).length) {
-      patch(d.key, () => ({ errors: e }));
+      patch(d.key, () => ({ errors: e, folded: false }));
       return false;
     }
     patch(d.key, () => ({ saving: true, errors: {} }));
@@ -113,7 +135,7 @@ export function CountryGroups({ cardId, groups, onSaved }: { cardId: string; gro
       return true;
     } catch (err) {
       const fe = fieldErrors(err);
-      patch(d.key, () => ({ saving: false, errors: fe }));
+      patch(d.key, () => ({ saving: false, errors: fe, folded: false }));
       if (!Object.keys(fe).length) toast.apiError(err, `Couldn't save ${d.f.name.trim() || "the country group"}`);
       return false;
     }
@@ -159,25 +181,10 @@ export function CountryGroups({ cardId, groups, onSaved }: { cardId: string; gro
         onChange={(change) => patch(d.key, (x) => ({ f: change(x.f) }))}
         onSave={() => save(d)}
         onCancel={() => close(d.key)}
+        onFold={() => patch(d.key, (x) => ({ folded: !x.folded }))}
         deleting={!!d.group && removing === d.group.id}
-        onDelete={
-          g &&
-          (() =>
-            remove(g.id, {
-              path: `/rate-cards/${cardId}/groups/${g.id}`,
-              title: "Delete country group?",
-              message: (
-                <>
-                  <b className="text-black">{g.name}</b> and its {plural(g.slabs.length, "price")} will be deleted.{" "}
-                  {g.restOfWorld ? "Countries in no other group aren't quoted on this card any more." : `${g.countries.length === 1 ? "Its country isn't" : `Its ${g.countries.length} countries aren't`} quoted on this card any more, unless it has a Rest of World group.`}
-                </>
-              ),
-              confirmLabel: "Delete",
-              success: "Country group deleted",
-              successDetail: g.name,
-              failTitle: "Couldn't delete the country group",
-            }))
-        }
+        onDelete={g && (() => del(g))}
+        term={term}
       />
     );
   };
@@ -186,13 +193,13 @@ export function CountryGroups({ cardId, groups, onSaved }: { cardId: string; gro
       <div className="flex flex-col gap-0.5">
         <h2 className={h2}>Country groups &amp; rates</h2>
         <p className="text-[14px] text-nav">
-          Each group has its countries (or Rest of World: every country not in another group), its surcharge (₹ per chargeable kg, at least the minimum; empty for none) and its freight prices by weight (₹, before the surcharge, FSC and GST). The calculator prices a destination from its country&apos;s group. Several groups can be open at once: save each, or all together.
+          Each group has its countries (or Rest of World: every country not in another group), its {termIn(formulaMode)} (₹ per chargeable kg, at least the minimum; empty for none) and its freight prices by weight (₹, before the {termIn(formulaMode)}, FSC and GST). The calculator prices a destination from its country&apos;s group. Several groups can be open at once: save each, or all together.
         </p>
       </div>
       {groups.length === 0 && open.length === 0 && <EmptyState>No country groups yet: the calculator doesn&apos;t use this card until it has one.</EmptyState>}
       {groups.map((g) => {
         const d = open.find((x) => x.key === g.id);
-        return d ? editor(d) : <GroupRow key={g.id} group={g} onEdit={() => edit(g)} />;
+        return d ? editor(d) : <GroupRow key={g.id} group={g} term={term} onEdit={() => edit(g)} onDelete={() => del(g)} deleting={removing === g.id} />;
       })}
       {open.filter((d) => !d.group).map(editor)}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -210,18 +217,17 @@ export function CountryGroups({ cardId, groups, onSaved }: { cardId: string; gro
   );
 }
 
-/** A saved group, folded: its name, countries, surcharge and number of slabs; unfolded, its countries and prices. */
-function GroupRow({ group: g, onEdit }: { group: CountryGroup; onEdit: () => void }) {
-  const where = g.restOfWorld ? "Rest of World" : g.countries.length > 3 ? `${g.countries.slice(0, 3).join(", ")} +${g.countries.length - 3} more` : g.countries.join(", ");
+/** A saved group, folded: its name, countries, surcharge and number of slabs; unfolded, its countries and prices. Edit and Delete on the right. */
+function GroupRow({ group: g, term, onEdit, onDelete, deleting }: { group: CountryGroup; term: string; onEdit: () => void; onDelete: () => void; deleting: boolean }) {
   return (
     <div className="relative rounded-[12px] border border-stroke2">
       <details className="group">
-        <summary className="flex cursor-pointer list-none items-center gap-3 rounded-[12px] py-2.5 pr-24 pl-3 hover:bg-bg5 focus-visible:outline-2 focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer list-none items-center gap-3 rounded-[12px] py-2.5 pr-32 pl-3 hover:bg-bg5 focus-visible:outline-2 focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
           <Icon name="arrow-right" size={16} className="shrink-0 text-nav transition-transform group-open:rotate-90" />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-[14px] font-semibold text-black">{g.name}</span>
             <span className="truncate text-[13px] text-nav">
-              {where} · {surchargeText(g)} · {plural(g.slabs.length, "slab")}
+              {whereText(g)} · {surchargeText(g, term)} · {plural(g.slabs.length, "slab")}
             </span>
           </span>
         </summary>
@@ -251,14 +257,18 @@ function GroupRow({ group: g, onEdit }: { group: CountryGroup; onEdit: () => voi
           </div>
         </div>
       </details>
-      <button suppressHydrationWarning type="button" aria-label={`Edit ${g.name}`} onClick={onEdit} className={`${secondary} absolute top-3.5 right-3 h-8! px-3!`}>
-        Edit
-      </button>
+      <div className="absolute top-3.5 right-3 flex items-center gap-1.5">
+        <button suppressHydrationWarning type="button" aria-label={`Edit ${g.name}`} onClick={onEdit} className={`${secondary} h-8! px-3!`}>
+          Edit
+        </button>
+        <IconButton icon="delete" label={`Delete ${g.name}`} onClick={onDelete} disabled={deleting} />
+      </div>
     </div>
   );
 }
 
-/** An open group (new, or a saved one being edited): saved as a whole (its name, countries, surcharge and slabs together). */
+/** An open group (new, or a saved one being edited): saved as a whole (its name, countries, surcharge and slabs together).
+ *  The arrow folds it to one summary line and back; Save and Cancel stay. */
 function GroupEditor({
   draft,
   title,
@@ -270,8 +280,10 @@ function GroupEditor({
   onChange,
   onSave,
   onCancel,
+  onFold,
   onDelete,
   deleting,
+  term,
 }: {
   draft: Draft;
   title: string;
@@ -283,10 +295,13 @@ function GroupEditor({
   onChange: (change: (f: GroupForm) => GroupForm) => void;
   onSave: () => void;
   onCancel: () => void;
+  onFold: () => void;
   onDelete?: () => void;
   deleting: boolean;
+  /** What the card's surcharge is called: DS, ESS or Surcharge. */
+  term: string;
 }) {
-  const { f, errors, saving } = draft;
+  const { f, errors, saving, folded } = draft;
   const [search, setSearch] = useState("");
   const [copied, setCopied] = useState<string | null>(null);
   const set = (change: Partial<GroupForm>) => onChange((x) => ({ ...x, ...change }));
@@ -304,139 +319,149 @@ function GroupEditor({
   const none = <span className="px-2.5 text-nav/60">–</span>;
   return (
     <div role="group" aria-label={title} className="flex flex-col gap-4 rounded-[12px] border-2 border-button/50 p-3 sm:p-4">
-      <h3 className="text-[15px] font-semibold text-black">{title}</h3>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_170px_170px]">
-        <Field label="Group name" error={errors.name} required>
-          <TextInput value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Europe, Zone A" aria-invalid={bad("name")} />
-        </Field>
-        <Field label="Surcharge ₹ per kg" error={errors.perKg}>
-          <TextInput value={f.perKg} onChange={(e) => set({ perKg: e.target.value })} inputMode="decimal" placeholder="0" aria-invalid={bad("perKg")} />
-        </Field>
-        <Field label="Minimum surcharge ₹" error={errors.minCharge}>
-          <TextInput value={f.minCharge} onChange={(e) => set({ minCharge: e.target.value })} inputMode="decimal" placeholder="0" aria-invalid={bad("minCharge")} />
-        </Field>
-      </div>
-
-      <div className="flex flex-col gap-[6px]">
-        <span className={FIELD_LABEL}>
-          Countries
-          <RequiredMark />
-        </span>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <label className={`mr-2 flex items-center gap-2 text-[14px] text-black ${rest ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`} title={rest}>
-            <input suppressHydrationWarning type="checkbox" checked={f.restOfWorld} disabled={!!rest} onChange={(e) => set({ restOfWorld: e.target.checked })} className={checkbox} />
-            Rest of World
-          </label>
-          {f.restOfWorld ? (
-            <span className="text-[13px] text-nav">Every country not in another group</span>
-          ) : (
-            <>
-              {f.countries.map((c) => (
-                <span key={c} className="flex h-7 items-center gap-0.5 rounded-full border border-stroke2 bg-bg5 pr-1 pl-2.5 text-[13px] text-black">
-                  {c}
-                  <button suppressHydrationWarning type="button" aria-label={`Remove ${c}`} onClick={() => set({ countries: f.countries.filter((x) => x !== c) })} className="grid size-5 cursor-pointer place-items-center rounded-full text-nav hover:bg-[rgb(71_215_251/0.2)] focus-visible:outline-2 focus-visible:outline-focus">
-                    ×
-                  </button>
-                </span>
-              ))}
-              <div className="w-[220px]">
-                <SelectField value="" options={options} onChange={(c) => set({ countries: [...f.countries, c] })} placeholder="+ Add a country" search={search} onSearch={setSearch} invalid={bad("countries")} />
-              </div>
-            </>
-          )}
+      <div className="flex items-center gap-3">
+        <IconButton icon="arrow-right" label={`${folded ? "Expand" : "Collapse"} ${title}`} expanded={!folded} iconClass={`transition-transform ${folded ? "" : "rotate-90"}`} onClick={onFold} />
+        <div className="flex min-w-0 flex-col">
+          <h3 className="text-[15px] font-semibold text-black">{title}</h3>
+          {folded && <span className="truncate text-[13px] text-nav">{[f.name.trim() || "No name yet", whereText(f), surchargeText(f, term), plural(f.slabs.length, "slab")].join(" · ")}</span>}
         </div>
-        {!f.restOfWorld && taken.size > 0 && <span className="text-[13px] text-nav">Countries already in another group (saved or open) aren&apos;t listed: each country is in one group.</span>}
-        <FieldError message={errors.countries ?? errors.restOfWorld} />
       </div>
+      {!folded && (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_170px_170px]">
+            <Field label="Group name" error={errors.name} required>
+              <TextInput value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Europe, Zone A" aria-invalid={bad("name")} />
+            </Field>
+            <Field label={`${term} ₹/kg`} error={errors.perKg}>
+              <TextInput value={f.perKg} onChange={(e) => set({ perKg: e.target.value })} inputMode="decimal" placeholder="0" aria-invalid={bad("perKg")} />
+            </Field>
+            <Field label={term === "Surcharge" ? "Minimum ₹" : `${term} Minimum ₹`} error={errors.minCharge}>
+              <TextInput value={f.minCharge} onChange={(e) => set({ minCharge: e.target.value })} inputMode="decimal" placeholder="0" aria-invalid={bad("minCharge")} />
+            </Field>
+          </div>
 
-      <div className="flex flex-col gap-[6px]">
-        <span className={FIELD_LABEL}>
-          Weight-slab prices
-          <RequiredMark />
-        </span>
-        <p className="text-[13px] text-nav">A weight is charged at the first flat slab it fits; above them, at its per-kg band (per unit kg), else at the heaviest flat slab plus each further step.</p>
-        <div className="table-scroll rounded-[12px] border border-stroke2">
-          <table className="w-max min-w-full border-collapse text-[13px]">
-            <thead className="bg-primary">
-              <tr className="text-left text-nav">
-                <th className="px-2 py-2 font-medium">Type</th>
-                <th className="px-2 py-2 font-medium">From kg</th>
-                <th className="px-2 py-2 font-medium">To kg</th>
-                <th className="px-2 py-2 font-medium">Unit kg</th>
-                <th className="px-2 py-2 font-medium">Price ₹</th>
-                <th className="w-10" aria-label="Remove" />
-              </tr>
-            </thead>
-            <tbody>
-              {f.slabs.map((s, i) => {
-                const row = `Slab ${i + 1}`;
-                return (
-                  <tr key={s.key} className="border-t border-stroke2">
-                    <td className="px-2 py-1.5">
-                      <div className="w-[150px]">
-                        <SelectField value={s.kind} options={KINDS} onChange={(v) => setSlab(s.key, { kind: v as Kind, unitKg: v === "flat" ? "" : s.unitKg || UNIT[v as Kind] })} invalid={bad(`slabs.${i}.kind`)} />
-                      </div>
-                    </td>
-                    <td className="px-2 py-1.5">
-                      {s.kind === "per_kg" ? (
-                        <TextInput className={kgInput} value={s.fromKg} onChange={(e) => setSlab(s.key, { fromKg: e.target.value })} inputMode="decimal" placeholder="20" aria-label={`${row}: from kg`} aria-invalid={bad(`slabs.${i}.fromKg`)} />
-                      ) : (
-                        <span className="px-2.5 text-nav" title="Follows from the flat slabs">{startOf(s, f.slabs)}</span>
-                      )}
-                    </td>
-                    <td className="px-2 py-1.5">
-                      {s.kind === "additional" ? (
-                        none
-                      ) : (
-                        <TextInput className={kgInput} value={s.toKg} onChange={(e) => setSlab(s.key, { toKg: e.target.value })} inputMode="decimal" placeholder={s.kind === "per_kg" ? "and up" : "0.5"} aria-label={s.kind === "per_kg" ? `${row}: to kg (empty: and above)` : `${row}: up to kg`} aria-invalid={bad(`slabs.${i}.toKg`)} />
-                      )}
-                    </td>
-                    <td className="px-2 py-1.5">
-                      {s.kind === "flat" ? (
-                        none
-                      ) : (
-                        <TextInput className={kgInput} value={s.unitKg} onChange={(e) => setSlab(s.key, { unitKg: e.target.value })} inputMode="decimal" placeholder={UNIT[s.kind]} aria-label={`${row}: unit kg`} aria-invalid={bad(`slabs.${i}.unitKg`)} />
-                      )}
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <TextInput className="w-[110px]! px-2.5! text-right" value={s.price} onChange={(e) => setSlab(s.key, { price: e.target.value })} inputMode="decimal" aria-label={`${row}: price ₹`} aria-invalid={bad(`slabs.${i}.price`)} />
-                    </td>
-                    <td className="px-1 text-center">
-                      <IconButton icon="delete" label={`Remove ${row}`} onClick={() => set({ slabs: f.slabs.filter((x) => x.key !== s.key) })} />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <button suppressHydrationWarning type="button" onClick={() => set({ slabs: [...f.slabs, blankSlab()] })} className="w-fit cursor-pointer text-[14px] font-semibold text-link">
-            + Add slab
-          </button>
-          {sources.length > 0 && (
-            <div className="w-[340px] max-w-full">
-              <SelectField
-                value=""
-                options={sources.map(({ value, label }) => ({ value, label }))}
-                onChange={(v) => {
-                  const from = sources.find((o) => o.value === v);
-                  if (!from) return;
-                  set({ slabs: from.take() });
-                  setCopied(from.name);
-                }}
-                placeholder="Copy prices from another group"
-              />
+          <div className="flex flex-col gap-[6px]">
+            <span className={FIELD_LABEL}>
+              Countries
+              <RequiredMark />
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <label className={`mr-2 flex items-center gap-2 text-[14px] text-black ${rest ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`} title={rest}>
+                <input suppressHydrationWarning type="checkbox" checked={f.restOfWorld} disabled={!!rest} onChange={(e) => set({ restOfWorld: e.target.checked })} className={checkbox} />
+                Rest of World
+              </label>
+              {f.restOfWorld ? (
+                <span className="text-[13px] text-nav">Every country not in another group</span>
+              ) : (
+                <>
+                  {f.countries.map((c) => (
+                    <span key={c} className="flex h-7 items-center gap-0.5 rounded-full border border-stroke2 bg-bg5 pr-1 pl-2.5 text-[13px] text-black">
+                      {c}
+                      <button suppressHydrationWarning type="button" aria-label={`Remove ${c}`} onClick={() => set({ countries: f.countries.filter((x) => x !== c) })} className="grid size-5 cursor-pointer place-items-center rounded-full text-nav hover:bg-[rgb(71_215_251/0.2)] focus-visible:outline-2 focus-visible:outline-focus">
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  <div className="w-[220px]">
+                    <SelectField value="" options={options} onChange={(c) => set({ countries: [...f.countries, c] })} placeholder="+ Add a country" search={search} onSearch={setSearch} invalid={bad("countries")} />
+                  </div>
+                </>
+              )}
             </div>
-          )}
-        </div>
-        {copied && <span className="text-[13px] text-nav">Prices copied from “{copied}”: change any, then save the group.</span>}
-        {slabMessages.map((m) => (
-          <FieldError key={m} message={m} />
-        ))}
-      </div>
+            {!f.restOfWorld && taken.size > 0 && <span className="text-[13px] text-nav">Countries already in another group (saved or open) aren&apos;t listed: each country is in one group.</span>}
+            <FieldError message={errors.countries ?? errors.restOfWorld} />
+          </div>
 
-      {errors.body && <FieldError message={errors.body} />}
+          <div className="flex flex-col gap-[6px]">
+            <span className={FIELD_LABEL}>
+              Weight-slab prices
+              <RequiredMark />
+            </span>
+            <p className="text-[13px] text-nav">A weight is charged at the first flat slab it fits; above them, at its per-kg band (per unit kg), else at the heaviest flat slab plus each further step.</p>
+            <div className="table-scroll rounded-[12px] border border-stroke2">
+              <table className="w-max min-w-full border-collapse text-[13px]">
+                <thead className="bg-primary">
+                  <tr className="text-left text-nav">
+                    <th className="px-2 py-2 font-medium">Type</th>
+                    <th className="px-2 py-2 font-medium">From kg</th>
+                    <th className="px-2 py-2 font-medium">To kg</th>
+                    <th className="px-2 py-2 font-medium">Unit kg</th>
+                    <th className="px-2 py-2 font-medium">Price ₹</th>
+                    <th className="w-10" aria-label="Remove" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {f.slabs.map((s, i) => {
+                    const row = `Slab ${i + 1}`;
+                    return (
+                      <tr key={s.key} className="border-t border-stroke2">
+                        <td className="px-2 py-1.5">
+                          <div className="w-[150px]">
+                            <SelectField value={s.kind} options={KINDS} onChange={(v) => setSlab(s.key, { kind: v as Kind, unitKg: v === "flat" ? "" : s.unitKg || UNIT[v as Kind] })} invalid={bad(`slabs.${i}.kind`)} />
+                          </div>
+                        </td>
+                        <td className="px-2 py-1.5">
+                          {s.kind === "per_kg" ? (
+                            <TextInput className={kgInput} value={s.fromKg} onChange={(e) => setSlab(s.key, { fromKg: e.target.value })} inputMode="decimal" placeholder="20" aria-label={`${row}: from kg`} aria-invalid={bad(`slabs.${i}.fromKg`)} />
+                          ) : (
+                            <span className="px-2.5 text-nav" title="Follows from the flat slabs">{startOf(s, f.slabs)}</span>
+                          )}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          {s.kind === "additional" ? (
+                            none
+                          ) : (
+                            <TextInput className={kgInput} value={s.toKg} onChange={(e) => setSlab(s.key, { toKg: e.target.value })} inputMode="decimal" placeholder={s.kind === "per_kg" ? "and up" : "0.5"} aria-label={s.kind === "per_kg" ? `${row}: to kg (empty: and above)` : `${row}: up to kg`} aria-invalid={bad(`slabs.${i}.toKg`)} />
+                          )}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          {s.kind === "flat" ? (
+                            none
+                          ) : (
+                            <TextInput className={kgInput} value={s.unitKg} onChange={(e) => setSlab(s.key, { unitKg: e.target.value })} inputMode="decimal" placeholder={UNIT[s.kind]} aria-label={`${row}: unit kg`} aria-invalid={bad(`slabs.${i}.unitKg`)} />
+                          )}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <TextInput className="w-[110px]! px-2.5! text-right" value={s.price} onChange={(e) => setSlab(s.key, { price: e.target.value })} inputMode="decimal" aria-label={`${row}: price ₹`} aria-invalid={bad(`slabs.${i}.price`)} />
+                        </td>
+                        <td className="px-1 text-center">
+                          <IconButton icon="delete" label={`Remove ${row}`} onClick={() => set({ slabs: f.slabs.filter((x) => x.key !== s.key) })} />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <button suppressHydrationWarning type="button" onClick={() => set({ slabs: [...f.slabs, blankSlab()] })} className="w-fit cursor-pointer text-[14px] font-semibold text-link">
+                + Add slab
+              </button>
+              {sources.length > 0 && (
+                <div className="w-[340px] max-w-full">
+                  <SelectField
+                    value=""
+                    options={sources.map(({ value, label }) => ({ value, label }))}
+                    onChange={(v) => {
+                      const from = sources.find((o) => o.value === v);
+                      if (!from) return;
+                      set({ slabs: from.take() });
+                      setCopied(from.name);
+                    }}
+                    placeholder="Copy prices from another group"
+                  />
+                </div>
+              )}
+            </div>
+            {copied && <span className="text-[13px] text-nav">Prices copied from “{copied}”: change any, then save the group.</span>}
+            {slabMessages.map((m) => (
+              <FieldError key={m} message={m} />
+            ))}
+          </div>
+
+          {errors.body && <FieldError message={errors.body} />}
+        </>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         {onDelete ? (
           <button

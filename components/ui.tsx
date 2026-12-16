@@ -124,10 +124,11 @@ export function SearchBox({ value, onChange, className = "sm:w-[260px]" }: { val
 export const col = (w: number) => ({ flex: `${w} 0 0`, minWidth: w });
 
 // Square icon button used in table "Actions"
-export function IconButton({ icon, label, onClick, className = "", disabled = false }: { icon: IconName; label: string; onClick?: () => void; className?: string; disabled?: boolean }) {
+/** A small boxed icon button; expanded + iconClass make it a fold / unfold toggle (e.g. a turning arrow). */
+export function IconButton({ icon, label, onClick, className = "", iconClass = "", expanded, disabled = false }: { icon: IconName; label: string; onClick?: () => void; className?: string; iconClass?: string; expanded?: boolean; disabled?: boolean }) {
   return (
-    <button suppressHydrationWarning type="button" aria-label={label} onClick={onClick} disabled={disabled} aria-busy={disabled || undefined} className={`flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-stroke2 bg-bg5 transition-[background-color,opacity] hover:bg-[rgb(71_215_251/0.2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-wait disabled:opacity-50 ${className}`}>
-      {disabled ? <Spinner className="text-nav" /> : <Icon name={icon} size={16} className="text-nav" />}
+    <button suppressHydrationWarning type="button" aria-label={label} aria-expanded={expanded} onClick={onClick} disabled={disabled} aria-busy={disabled || undefined} className={`flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-stroke2 bg-bg5 transition-[background-color,opacity] hover:bg-[rgb(71_215_251/0.2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-wait disabled:opacity-50 ${className}`}>
+      {disabled ? <Spinner className="text-nav" /> : <Icon name={icon} size={16} className={`text-nav ${iconClass}`} />}
     </button>
   );
 }

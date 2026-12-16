@@ -116,7 +116,8 @@ export default function RateCardPage() {
             </div>
           </section>
 
-          <CountryGroups cardId={id} groups={data.countryGroups} onSaved={c.reload} />
+          {/* Named as the equation chosen (DS, ESS or Surcharge), as soon as it is picked */}
+          <CountryGroups cardId={id} formulaMode={(form ?? data).formulaMode} groups={data.countryGroups} onSaved={c.reload} />
           {duplicating && <NewCardDialog initial={{ ...data, active: false }} copyFrom={{ id, name: data.name }} onClose={() => setDuplicating(false)} />}
         </>
       )}
