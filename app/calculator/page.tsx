@@ -215,7 +215,7 @@ export default function CalculatorPage() {
                   {admin && (
                     <>
                       <tr className="border-b border-stroke2 text-nav">
-                        <td className={td}>Rate</td>
+                        <td className={td}>Base Rate</td>
                         {result.quotes.map((x) => <td key={x.card.id} className={td}>{x.breakdown && money(x.breakdown.rate)}</td>)}
                       </tr>
                       <tr className="border-b border-stroke2 text-nav">
@@ -237,7 +237,7 @@ export default function CalculatorPage() {
                     {result.quotes.map((x) => <td key={x.card.id} className={td}>{money(x.gst)} ({Number(x.gstPercent)}%)</td>)}
                   </tr>
                   <tr className="font-semibold uppercase">
-                    <td className="py-3 pr-6">Total Amount</td>
+                    <td className="py-3 pr-6">Grand Total</td>
                     {result.quotes.map((x) => <td key={x.card.id} className="py-3 pr-6">{money(x.total)}</td>)}
                   </tr>
                 </tbody>
@@ -261,14 +261,14 @@ export default function CalculatorPage() {
                 <Row k="Country group">{quote.group}</Row>
                 {quote.breakdown && (
                   <>
-                    <Row k="Rate">{money(quote.breakdown.rate)}</Row>
+                    <Row k="Base Rate">{money(quote.breakdown.rate)}</Row>
                     <Row k={termOf(quote.breakdown.formulaMode)}>{money(quote.breakdown.surcharge)}</Row>
                     <Row k={fscOf(quote.breakdown)}>{money(quote.breakdown.fsc)}</Row>
                   </>
                 )}
                 <Row k="Price">{money(quote.price)}</Row>
                 <Row k={`GST (${Number(quote.gstPercent)}%)`}>{money(quote.gst)}</Row>
-                <Row k="Total Amount" strong>{money(quote.total)}</Row>
+                <Row k="Grand Total" strong>{money(quote.total)}</Row>
               </div>
             </section>
             <section className={`${section} flex-1`}>
