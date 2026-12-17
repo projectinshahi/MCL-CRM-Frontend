@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useRemove, useToast } from "@/components/feedback";
 import { Icon } from "@/components/Icon";
 import { EmptyState, Field, FIELD_LABEL, FieldError, IconButton, RequiredMark, SelectField, Spinner, TextInput } from "@/components/ui";
 import { api, fieldErrors, useApi } from "@/lib/api";
+import { countriesIn, isList } from "@/lib/countries";
 import { slabText, termIn, termOf, type CountryGroup, type FormulaMode, type Kind, type SlabPrice } from "@/lib/rates";
 import { card, checkbox, h2, primary, secondary } from "./RatesFrame";
 
@@ -29,6 +30,8 @@ const KINDS: { value: Kind; label: string }[] = [
   { value: "additional", label: "Each further" },
 ];
 const UNIT: Record<Kind, string> = { flat: "", per_kg: "1", additional: "0.5" };
+/** Group names from the client's FedEx / Aramex sheets, offered while a name is typed: each selects its countries. */
+const PRESETS = ["US, MX & Canada", "USA", "Canada & Mexico", "Europe", "Europe / UK", "Israel", "AU & NZ", "GCC", "UAE, KSA, Oman, Bahrain, Kuwait", "Taiwan / China / Hong Kong"];
 let seq = 0;
 const blankSlab = (): SlabForm => ({ key: ++seq, kind: "flat", fromKg: "", toKg: "", unitKg: "", price: "" });
 const slabForms = (slabs: SlabPrice[]): SlabForm[] =>
@@ -89,6 +92,7 @@ export function CountryGroups({ cardId, formulaMode, groups, onSaved }: { cardId
   const term = termOf(formulaMode);
   const toast = useToast();
   const countries = useApi<string[]>("/settings/countries", undefined, 0, { keep: true }).data ?? [];
+  const lookup = useApi<Record<string, string[]>>("/settings/countries/lookup", undefined, 0, { keep: true }).data ?? {};
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [savingAll, setSavingAll] = useState(false);
   const { remove, removing } = useRemove(onSaved);
@@ -174,7 +178,8 @@ export function CountryGroups({ cardId, formulaMode, groups, onSaved }: { cardId
         draft={d}
         title={d.group ? `Edit ${d.group.name}` : `New country group${d.n > 1 ? ` ${d.n}` : ""}`}
         countries={countries}
-        taken={new Set([...saved.flatMap((g) => g.countries), ...others.flatMap((o) => (o.f.restOfWorld ? [] : o.f.countries))])}
+        taken={new Map([...saved.flatMap((s) => s.countries.map((c) => [c, s.name] as const)), ...others.flatMap((o) => (o.f.restOfWorld ? [] : o.f.countries.map((c) => [c, o.f.name.trim() || o.group?.name || `New country group${o.n > 1 ? ` ${o.n}` : ""}`] as const)))])}
+        lookup={lookup}
         rest={restSaved ? `“${restSaved.name}” is Rest of World` : restOpen ? `${restOpen.f.name.trim() ? `“${restOpen.f.name.trim()}”` : "Another open group"} is Rest of World` : undefined}
         sources={sources}
         busy={savingAll}
@@ -274,6 +279,7 @@ function GroupEditor({
   title,
   countries,
   taken,
+  lookup,
   rest,
   sources,
   busy,
@@ -288,7 +294,10 @@ function GroupEditor({
   draft: Draft;
   title: string;
   countries: string[];
-  taken: Set<string>;
+  /** The countries in another group (saved or open) → that group's name. */
+  taken: Map<string, string>;
+  /** GET /settings/countries/lookup: what typed or pasted text names. */
+  lookup: Readonly<Record<string, string[]>>;
   rest?: string;
   sources: Source[];
   busy: boolean;
@@ -304,10 +313,40 @@ function GroupEditor({
   const { f, errors, saving, folded } = draft;
   const [search, setSearch] = useState("");
   const [copied, setCopied] = useState<string | null>(null);
+  const [added, setAdded] = useState<string | null>(null);
+  const filledFrom = useRef(f.name);
+  const presetsId = useId();
   const set = (change: Partial<GroupForm>) => onChange((x) => ({ ...x, ...change }));
   const setSlab = (key: number, change: Partial<SlabForm>) => onChange((x) => ({ ...x, slabs: x.slabs.map((s) => (s.key === key ? { ...s, ...change } : s)) }));
+  /** Adds the free countries a text names (not here yet, not in another group) and says what was done. quiet: a group
+   *  name, whose other words ("Zone A") aren't countries. */
+  const addFrom = (text: string, how: string, quiet = false) => {
+    const { found, unknown } = countriesIn(text, lookup);
+    const free = found.filter((c) => !f.countries.includes(c) && !taken.has(c));
+    const busy = found.filter((c) => taken.has(c));
+    if (free.length) set({ countries: [...f.countries, ...free] });
+    const said = [
+      free.length ? `${how}: added ${free.join(", ")}.` : "",
+      busy.length ? `Already in another group: ${busy.map((c) => `${c} (${taken.get(c)})`).join(", ")}.` : "",
+      !quiet && unknown.length ? `Not a country: ${unknown.map((u) => `“${u}”`).join(", ")}.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    if (said || !quiet) setAdded(said || `${how}: nothing new to add.`);
+  };
+  /** A group name that names countries ("UAE, KSA, Oman", "Europe / UK", "Israel") selects them, once per name. */
+  const fillFromName = (name: string) => {
+    if (name === filledFrom.current || f.restOfWorld) return;
+    filledFrom.current = name;
+    addFrom(name, "From the group name", true);
+  };
   const typed = search.trim().toLowerCase();
-  const options = countries.filter((c) => !f.countries.includes(c) && !taken.has(c) && c.toLowerCase().includes(typed));
+  // Named by an alias or code ("KSA", "ARE", "GCC") first, then the names holding the text; another group's countries are
+  // shown greyed out with its name, not hidden
+  const named = typed ? countriesIn(search, lookup).found : [];
+  const options = [...named, ...countries.filter((c) => !named.includes(c) && c.toLowerCase().includes(typed))]
+    .filter((c) => !f.countries.includes(c))
+    .map((c) => (taken.has(c) ? { value: c, label: `${c} (Already in ${taken.get(c)})`, disabled: true } : c));
   const bad = (k: string) => !!errors[k] || undefined;
   const slabMessages = Object.entries(errors).flatMap(([k, m]) => {
     if (k === "slabs") return [m];
@@ -330,7 +369,22 @@ function GroupEditor({
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_170px_170px]">
             <Field label="Group name" error={errors.name} required>
-              <TextInput value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Europe, Zone A" aria-invalid={bad("name")} />
+              <TextInput
+                value={f.name}
+                onChange={(e) => {
+                  set({ name: e.target.value });
+                  if (PRESETS.includes(e.target.value)) fillFromName(e.target.value);
+                }}
+                onBlur={(e) => fillFromName(e.target.value)}
+                list={presetsId}
+                placeholder="e.g. Europe / UK, Zone A"
+                aria-invalid={bad("name")}
+              />
+              <datalist id={presetsId}>
+                {PRESETS.map((p) => (
+                  <option key={p} value={p} />
+                ))}
+              </datalist>
             </Field>
             <Field label={`${term} ₹/kg`} error={errors.perKg}>
               <TextInput value={f.perKg} onChange={(e) => set({ perKg: e.target.value })} inputMode="decimal" placeholder="0" aria-invalid={bad("perKg")} />
@@ -363,12 +417,29 @@ function GroupEditor({
                     </span>
                   ))}
                   <div className="w-[220px]">
-                    <SelectField value="" options={options} onChange={(c) => set({ countries: [...f.countries, c] })} placeholder="+ Add a country" search={search} onSearch={setSearch} invalid={bad("countries")} />
+                    <SelectField
+                      value=""
+                      options={options}
+                      onChange={(c) => set({ countries: [...f.countries, c] })}
+                      placeholder="+ Add a country"
+                      search={search}
+                      onSearch={(q) => {
+                        if (!isList(q)) return setSearch(q);
+                        addFrom(q, "From the list");
+                        setSearch("");
+                      }}
+                      invalid={bad("countries")}
+                    />
                   </div>
                 </>
               )}
             </div>
-            {!f.restOfWorld && taken.size > 0 && <span className="text-[13px] text-nav">Countries already in another group (saved or open) aren&apos;t listed: each country is in one group.</span>}
+            {!f.restOfWorld && (
+              <span className="text-[13px] text-nav">
+                Type or paste several at once, with commas between them: names, codes (AE or ARE), UK, UAE, KSA, USA, GCC or Europe. A country already in another group (saved or open) is greyed out with that group&apos;s name: each country is in one group.
+              </span>
+            )}
+            {!f.restOfWorld && added && <span className="text-[13px] text-black">{added}</span>}
             <FieldError message={errors.countries ?? errors.restOfWorld} />
           </div>
 

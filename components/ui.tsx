@@ -663,11 +663,12 @@ export function DateField({ value, onChange, invalid, min, max }: { value: strin
 
 // Dropdown field: input-styled trigger + designed option list (Figma 1:7760 / 1:7751 style). Options are plain
 // strings, or { value, label } when labels can repeat (two leads or users with the same name): those are told apart
-// by value, never by label. `display` overrides the trigger's text (e.g. while the options are still loading).
+// by value, never by label; { disabled: true } shows one that can't be picked (and says why in its label). `display`
+// overrides the trigger's text (e.g. while the options are still loading).
 // With `onSearch` the list gets a search box, for lists too long to send whole (the caller fetches the matches).
 export function SelectField({ value, options, onChange, placeholder, display, search, onSearch, icon = "arrow-right", iconSize = 16, iconClass = "rotate-90 text-black", className = "", invalid = false }: {
   value: string;
-  options: (string | { value: string; label: string })[];
+  options: (string | { value: string; label: string; disabled?: boolean })[];
   onChange: (v: string) => void;
   placeholder?: string;
   display?: string;
@@ -684,7 +685,7 @@ export function SelectField({ value, options, onChange, placeholder, display, se
   const items = options.map((o) => (typeof o === "string" ? { value: o, label: o } : o));
   const shown = display ?? items.find((o) => o.value === value)?.label ?? value;
   const moveFocus = (e: React.KeyboardEvent<HTMLElement>) => {
-    const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+    const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
     const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: buttons.length - 1 }[e.key];
     if (to === undefined || !buttons.length) return;
@@ -720,7 +721,7 @@ export function SelectField({ value, options, onChange, placeholder, display, se
               onKeyDown={(e) => {
                 if (e.key !== "ArrowDown") return;
                 e.preventDefault();
-                e.currentTarget.parentElement?.querySelector<HTMLButtonElement>("[role=option]")?.focus();
+                e.currentTarget.parentElement?.querySelector<HTMLButtonElement>("[role=option]:not(:disabled)")?.focus();
               }}
               className="w-full border-b-[0.5px] border-stroke2 bg-bg5 px-3.5 py-2 text-[14px] text-black outline-none placeholder:text-black/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
             />
@@ -739,12 +740,13 @@ export function SelectField({ value, options, onChange, placeholder, display, se
                     type="button"
                     role="option"
                     aria-selected={chosen}
+                    disabled={o.disabled}
                     data-autofocus={(chosen && !onSearch) || undefined}
                     onClick={() => {
                       onChange(o.value);
                       setOpen(false);
                     }}
-                    className={`flex min-h-9 w-full cursor-pointer items-center justify-between gap-2 border-b-[0.5px] border-stroke2 px-3.5 py-2 text-left text-[14px] last:border-b-0 hover:bg-bg5 focus-visible:bg-bg5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${chosen ? "font-semibold text-selected" : "text-nav"}`}
+                    className={`flex min-h-9 w-full cursor-pointer items-center justify-between gap-2 border-b-[0.5px] border-stroke2 px-3.5 py-2 text-left text-[14px] last:border-b-0 hover:bg-bg5 focus-visible:bg-bg5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:bg-transparent ${chosen ? "font-semibold text-selected" : "text-nav"}`}
                   >
                     <span className="min-w-0 break-words">{o.label}</span>
                     {chosen && <Icon name="mark" size={16} className="shrink-0 text-selected" />}
